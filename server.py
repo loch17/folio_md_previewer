@@ -248,7 +248,13 @@ class MdPreviewerHandler(SimpleHTTPRequestHandler):
         sys.stderr.write(f"[md_previewer] {self.address_string()} - {format % args}\n")
 
     def end_headers(self) -> None:
-        if self.path.startswith("/api/") or self.path == "/" or self.path.endswith((".html", ".css", ".js")):
+        parsed_path = urllib.parse.urlsplit(self.path).path
+        if (
+            parsed_path.startswith("/api/")
+            or parsed_path == "/"
+            or parsed_path.startswith("/favicon")
+            or parsed_path.endswith((".html", ".css", ".js", ".svg"))
+        ):
             self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
         super().end_headers()
 
@@ -297,6 +303,16 @@ class MdPreviewerHandler(SimpleHTTPRequestHandler):
 
     def do_GET(self) -> None:
         parsed = urllib.parse.urlsplit(self.path)
+        if parsed.path == "/favicon.ico":
+            icon_path = STATIC_DIR / "favicon.svg"
+            if icon_path.is_file():
+                data = icon_path.read_bytes()
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "image/svg+xml")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
         if not parsed.path.startswith("/api/"):
             translated = Path(self.translate_path(self.path))
             if translated.name == "__forbidden__":

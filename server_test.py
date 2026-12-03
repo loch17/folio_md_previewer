@@ -49,9 +49,9 @@ class ServerApiTests(unittest.TestCase):
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
             with urllib.request.urlopen(req, timeout=5) as resp:
-                return resp.status, resp.read(), dict(resp.headers.items())
+                return resp.status, resp.read(), {k.lower(): v for k, v in resp.headers.items()}
         except urllib.error.HTTPError as err:
-            return err.code, err.read(), dict(err.headers.items())
+            return err.code, err.read(), {k.lower(): v for k, v in err.headers.items()}
 
     def test_resolve_safe_path_blocks_escape(self) -> None:
         with self.assertRaises(PermissionError):
@@ -148,7 +148,7 @@ class ServerApiTests(unittest.TestCase):
         status, raw_img, headers = self.request("GET", payload["api_url"])
         self.assertEqual(status, 200)
         self.assertEqual(raw_img, png_bytes)
-        self.assertIn("image/png", headers.get("Content-Type", ""))
+        self.assertIn("image/png", headers.get("content-type", ""))
 
     def test_workspace_switch_and_traversal_forbidden(self) -> None:
         status, _, _ = self.request("GET", "/api/file?path=../../secret.txt")
@@ -163,6 +163,14 @@ class ServerApiTests(unittest.TestCase):
         self.assertEqual(status, 200)
         names = [n["name"] for n in json.loads(raw.decode("utf-8"))["tree"]]
         self.assertEqual(names, ["todo.md"])
+
+    def test_favicon_routes(self) -> None:
+        for url_path in ("/favicon.ico", "/favicon.svg?v=1"):
+            status, raw, headers = self.request("GET", url_path)
+            self.assertEqual(status, 200)
+            self.assertIn("image/svg+xml", headers.get("content-type", ""))
+            self.assertIn("no-cache", headers.get("cache-control", ""))
+            self.assertIn(b"<svg", raw)
 
 
 if __name__ == "__main__":
