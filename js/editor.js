@@ -47,6 +47,7 @@
           if (typeof callbacks.onCursorChange === 'function') callbacks.onCursorChange(info);
           if (typewriterEnabled && cmCtrl) cmCtrl.keepCaretCentered();
         },
+        onGeometryChange: callbacks.onGeometryChange,
         onImagePaste: callbacks.onImagePaste,
       });
       textarea.hidden = true;
@@ -669,6 +670,40 @@
       getScrollElement() {
         return cmCtrl ? cmCtrl.getScrollElement() : textarea;
       },
+      getContentElement() {
+        return cmCtrl && typeof cmCtrl.getContentElement === 'function' ? cmCtrl.getContentElement() : textarea;
+      },
+      getTopVisiblePosition() {
+        if (cmCtrl && typeof cmCtrl.getTopVisiblePosition === 'function') {
+          return cmCtrl.getTopVisiblePosition();
+        }
+        const st = textarea.scrollTop;
+        const maxScroll = Math.max(0, textarea.scrollHeight - textarea.clientHeight);
+        const style = getComputedStyle(textarea);
+        const lh = parseFloat(style.lineHeight) || 24;
+        const padTop = parseFloat(style.paddingTop) || 0;
+        const totalLines = Math.max(1, textarea.value.split('\n').length);
+        const rawLine = Math.max(0, st - padTop) / lh + 1;
+        return {
+          line: Math.max(1, Math.min(totalLines + 0.999, rawLine)),
+          scrollTop: st,
+          maxScroll,
+          totalLines,
+        };
+      },
+      scrollToSourceLine(floatLine) {
+        if (cmCtrl && typeof cmCtrl.scrollToSourceLine === 'function') {
+          return cmCtrl.scrollToSourceLine(floatLine);
+        }
+        const lines = textarea.value.split('\n');
+        const clamped = Math.max(1, Math.min(lines.length + 0.999, floatLine));
+        const style = getComputedStyle(textarea);
+        const lh = parseFloat(style.lineHeight) || 24;
+        const padTop = parseFloat(style.paddingTop) || 0;
+        const target = Math.max(0, (clamped - 1) * lh + padTop);
+        textarea.scrollTop = target;
+        return target;
+      },
       getLineOffsetTop(lineNum) {
         if (cmCtrl) return cmCtrl.getLineOffsetTop(lineNum);
         return null;
@@ -704,5 +739,271 @@
     };
   }
 
-  global.MdEditor = { createEditorController };
+  /**
+   * Section-aligned bidirectional scroll synchronization shared by main workbench and Folio Slip.
+   * Aligns source line numbers directly against rendered [data-source-line] block offsets in preview,
+   * eliminating drift caused by CodeMirror 6 lazy offscreen height estimation.
+   */
+  function createSplitScrollSync(config = {}) {
+    const editorCtrl = config.editorCtrl;
+    const getPreviewEl = typeof config.getPreviewEl === 'function' ? config.getPreviewEl : () => null;
+    const isEnabled = typeof config.isEnabled === 'function' ? config.isEnabled : () => true;
+    const onPreviewScrollExtra = typeof config.onPreviewScrollExtra === 'function' ? config.onPreviewScrollExtra : null;
+    const onAfterRebuild = typeof config.onAfterRebuild === 'function' ? config.onAfterRebuild : null;
+
+    let pvAnchors = [];
+    let rebuildRaf = 0;
+    let editorRafPending = false;
+    let previewRafPending = false;
+    let activeDriver = null; // 'editor' | 'preview' | null
+    let driverResetTimer = null;
+    let ignoreEditorUntil = 0;
+    let ignorePreviewUntil = 0;
+    let pendingPreviewTargetLine = null;
+    let pendingPreviewSettleUntil = 0;
+    let settleRaf = 0;
+
+    function setDriver(driver) {
+      activeDriver = driver;
+      clearTimeout(driverResetTimer);
+      if (driver) {
+        driverResetTimer = setTimeout(() => {
+          activeDriver = null;
+        }, 420);
+      }
+    }
+
+    function rebuildAnchors() {
+      const preview = getPreviewEl();
+      if (!preview) return;
+
+      const previewRect = preview.getBoundingClientRect();
+      const pvScrollTop = preview.scrollTop;
+      const pvPadTop = parseFloat(getComputedStyle(preview).paddingTop) || 0;
+      const topBreathing = Math.min(12, pvPadTop);
+
+      if (onAfterRebuild) {
+        onAfterRebuild(preview, previewRect, pvScrollTop);
+      }
+
+      if (preview.clientWidth <= 0 || preview.clientHeight <= 0) {
+        pvAnchors = [];
+        return;
+      }
+
+      const maxPvScroll = Math.max(0, preview.scrollHeight - preview.clientHeight);
+      const rawText = editorCtrl ? editorCtrl.getValue() : '';
+      const totalLines = Math.max(1, rawText.split('\n').length);
+
+      if (maxPvScroll <= 0) {
+        pvAnchors = [
+          { line: 1, pvY: 0 },
+          { line: totalLines + 1, pvY: 0 },
+        ];
+        return;
+      }
+
+      const blockEls = Array.from(preview.querySelectorAll('[data-source-line]'));
+      const anchors = [{ line: 1, pvY: 0 }];
+      let lastLine = 1;
+
+      for (const el of blockEls) {
+        const lineNum = Number(el.dataset.sourceLine || 0);
+        if (lineNum <= 1 || lineNum <= lastLine || lineNum > totalLines) continue;
+        const rawPvY = el.getBoundingClientRect().top - previewRect.top + pvScrollTop;
+        const pvY = Math.max(0, Math.min(maxPvScroll, rawPvY - topBreathing));
+        const prev = anchors[anchors.length - 1];
+        if (pvY > prev.pvY) {
+          anchors.push({ line: lineNum, pvY });
+          lastLine = lineNum;
+        }
+      }
+
+      const tail = anchors[anchors.length - 1];
+      if (totalLines + 1 > tail.line && maxPvScroll > tail.pvY) {
+        anchors.push({ line: totalLines + 1, pvY: maxPvScroll });
+      } else if (anchors.length > 1) {
+        tail.line = Math.max(tail.line, totalLines + 1);
+        tail.pvY = maxPvScroll;
+      } else {
+        anchors.push({ line: totalLines + 1, pvY: maxPvScroll });
+      }
+
+      pvAnchors = anchors;
+    }
+
+    function scheduleRebuild() {
+      if (rebuildRaf) cancelAnimationFrame(rebuildRaf);
+      rebuildRaf = requestAnimationFrame(() => {
+        rebuildRaf = 0;
+        rebuildAnchors();
+      });
+    }
+
+    function interpolate(value, fromKey, toKey) {
+      if (!pvAnchors || pvAnchors.length < 2) return null;
+      const first = pvAnchors[0];
+      const last = pvAnchors[pvAnchors.length - 1];
+      if (value <= first[fromKey]) return first[toKey];
+      if (value >= last[fromKey]) return last[toKey];
+
+      let lo = 0;
+      let hi = pvAnchors.length - 1;
+      while (lo + 1 < hi) {
+        const mid = (lo + hi) >> 1;
+        if (pvAnchors[mid][fromKey] <= value) lo = mid;
+        else hi = mid;
+      }
+      const a = pvAnchors[lo];
+      const b = pvAnchors[hi];
+      const span = b[fromKey] - a[fromKey];
+      if (span <= 0) return a[toKey];
+      const frac = Math.max(0, Math.min(1, (value - a[fromKey]) / span));
+      return a[toKey] + (b[toKey] - a[toKey]) * frac;
+    }
+
+    function onEditorScroll() {
+      if (!isEnabled() || activeDriver === 'preview') return;
+      if (performance.now() < ignoreEditorUntil) return;
+      if (editorRafPending) return;
+
+      editorRafPending = true;
+      requestAnimationFrame(() => {
+        editorRafPending = false;
+        if (!isEnabled() || activeDriver === 'preview') return;
+        if (performance.now() < ignoreEditorUntil) return;
+
+        const preview = getPreviewEl();
+        if (!preview || !editorCtrl) return;
+        if (pvAnchors.length < 2) rebuildAnchors();
+
+        const pos = editorCtrl.getTopVisiblePosition();
+        const maxPv = Math.max(0, preview.scrollHeight - preview.clientHeight);
+        let targetPv;
+        if (pos.scrollTop <= 1) {
+          targetPv = 0;
+        } else if (pos.maxScroll > 0 && pos.scrollTop >= pos.maxScroll - 2) {
+          targetPv = maxPv;
+        } else {
+          const mapped = interpolate(pos.line, 'line', 'pvY');
+          if (mapped !== null) {
+            targetPv = Math.round(mapped);
+          } else {
+            targetPv = pos.maxScroll > 0 ? Math.round((pos.scrollTop / pos.maxScroll) * maxPv) : 0;
+          }
+        }
+
+        targetPv = Math.max(0, Math.min(maxPv, targetPv));
+        if (Math.abs(preview.scrollTop - targetPv) >= 1) {
+          ignorePreviewUntil = performance.now() + 180;
+          preview.scrollTop = targetPv;
+        }
+      });
+    }
+
+    function applyTargetLineToEditor(floatLine, editorScrollEl) {
+      if (!editorCtrl || !editorScrollEl) return;
+      ignoreEditorUntil = performance.now() + 200;
+      const before = editorScrollEl.scrollTop;
+      const targetTop = editorCtrl.scrollToSourceLine(floatLine);
+      if (Math.abs(before - targetTop) >= 1) {
+        ignoreEditorUntil = performance.now() + 200;
+      }
+    }
+
+    function onPreviewScroll() {
+      if (previewRafPending) return;
+      previewRafPending = true;
+      requestAnimationFrame(() => {
+        previewRafPending = false;
+        if (onPreviewScrollExtra) onPreviewScrollExtra();
+
+        if (!isEnabled() || activeDriver === 'editor') return;
+        if (performance.now() < ignorePreviewUntil) return;
+
+        const preview = getPreviewEl();
+        const editorScrollEl = editorCtrl ? editorCtrl.getScrollElement() : null;
+        if (!preview || !editorScrollEl) return;
+        if (pvAnchors.length < 2) rebuildAnchors();
+
+        const maxPv = Math.max(0, preview.scrollHeight - preview.clientHeight);
+        const maxEd = Math.max(0, editorScrollEl.scrollHeight - editorScrollEl.clientHeight);
+
+        if (preview.scrollTop <= 1) {
+          pendingPreviewTargetLine = null;
+          if (editorScrollEl.scrollTop > 0) {
+            ignoreEditorUntil = performance.now() + 180;
+            editorScrollEl.scrollTop = 0;
+          }
+          return;
+        }
+        if (maxPv > 0 && preview.scrollTop >= maxPv - 2) {
+          pendingPreviewTargetLine = null;
+          if (Math.abs(editorScrollEl.scrollTop - maxEd) >= 1) {
+            ignoreEditorUntil = performance.now() + 180;
+            editorScrollEl.scrollTop = maxEd;
+          }
+          return;
+        }
+
+        const mappedLine = interpolate(preview.scrollTop, 'pvY', 'line');
+        if (mappedLine === null) return;
+        pendingPreviewTargetLine = mappedLine;
+        pendingPreviewSettleUntil = performance.now() + 280;
+        applyTargetLineToEditor(mappedLine, editorScrollEl);
+      });
+    }
+
+    function handleEditorGeometryChange() {
+      if (activeDriver === 'preview' && pendingPreviewTargetLine !== null && performance.now() < pendingPreviewSettleUntil) {
+        if (settleRaf) cancelAnimationFrame(settleRaf);
+        settleRaf = requestAnimationFrame(() => {
+          settleRaf = 0;
+          if (activeDriver !== 'preview' || pendingPreviewTargetLine === null) return;
+          const editorScrollEl = editorCtrl ? editorCtrl.getScrollElement() : null;
+          if (editorScrollEl) {
+            applyTargetLineToEditor(pendingPreviewTargetLine, editorScrollEl);
+          }
+        });
+      }
+    }
+
+    function bind() {
+      const preview = getPreviewEl();
+      const editorScrollEl = editorCtrl ? editorCtrl.getScrollElement() : null;
+
+      if (preview) {
+        preview.addEventListener('load', (e) => {
+          if (e.target && e.target.tagName === 'IMG') scheduleRebuild();
+        }, true);
+        ['wheel', 'pointerdown', 'touchstart'].forEach((evt) => {
+          preview.addEventListener(evt, () => setDriver('preview'), { passive: true });
+        });
+        preview.addEventListener('scroll', onPreviewScroll, { passive: true });
+      }
+
+      if (editorScrollEl) {
+        ['wheel', 'pointerdown', 'touchstart', 'keydown'].forEach((evt) => {
+          editorScrollEl.addEventListener(evt, () => setDriver('editor'), { passive: true });
+        });
+        editorScrollEl.addEventListener('scroll', onEditorScroll, { passive: true });
+      }
+
+      if (typeof ResizeObserver === 'function') {
+        const ro = new ResizeObserver(() => scheduleRebuild());
+        if (editorScrollEl) ro.observe(editorScrollEl);
+        if (preview) ro.observe(preview);
+      }
+    }
+
+    return {
+      bind,
+      rebuildAnchors,
+      scheduleRebuild,
+      setDriver,
+      handleEditorGeometryChange,
+    };
+  }
+
+  global.MdEditor = { createEditorController, createSplitScrollSync };
 })(typeof window !== 'undefined' ? window : globalThis);

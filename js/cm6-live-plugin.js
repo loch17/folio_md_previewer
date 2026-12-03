@@ -1024,6 +1024,9 @@
           pos,
         });
       }
+      if (update.geometryChanged && typeof opts.onGeometryChange === 'function') {
+        opts.onGeometryChange();
+      }
     });
 
     const pasteHandler = EditorView.domEventHandlers({
@@ -1069,9 +1072,16 @@
     const view = new EditorView({ state, parent: hostEl });
     hostEl.classList.toggle('is-live-preview', liveEnabled);
 
+    function getContentTopPadding() {
+      const baseTop = view.lineBlockAt(0).top;
+      if (baseTop > 0) return 0;
+      return parseFloat(getComputedStyle(view.contentDOM).paddingTop) || 0;
+    }
+
     return {
       view,
       getScrollElement: () => view.scrollDOM,
+      getContentElement: () => view.contentDOM,
       getValue: () => view.state.doc.toString(),
       setValue(text) {
         const next = String(text || '');
@@ -1116,10 +1126,50 @@
         const topPos = view.lineBlockAtHeight(view.scrollDOM.scrollTop).from;
         return view.state.doc.lineAt(topPos).number;
       },
+      getTopVisiblePosition() {
+        const scroller = view.scrollDOM;
+        const st = scroller.scrollTop;
+        const doc = view.state.doc;
+        const totalLines = doc.lines;
+        const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+        const topPad = getContentTopPadding();
+        const docY = Math.max(0, st - topPad);
+        const block = view.lineBlockAtHeight(docY);
+        const startLine = doc.lineAt(block.from).number;
+        const endLine = doc.lineAt(block.to).number;
+        const lineSpan = Math.max(1, endLine - startLine + 1);
+        const frac = block.height > 0 ? Math.max(0, Math.min(1, (docY - block.top) / block.height)) : 0;
+        return {
+          line: startLine + frac * lineSpan,
+          scrollTop: st,
+          maxScroll,
+          totalLines,
+        };
+      },
+      scrollToSourceLine(floatLine) {
+        const scroller = view.scrollDOM;
+        const doc = view.state.doc;
+        const totalLines = doc.lines;
+        const clamped = Math.max(1, Math.min(totalLines + 0.999, floatLine));
+        const lineNum = Math.min(totalLines, Math.floor(clamped));
+        const subFrac = Math.max(0, clamped - lineNum);
+        const lineFrom = doc.line(lineNum).from;
+        const block = view.lineBlockAt(lineFrom);
+        const startLine = doc.lineAt(block.from).number;
+        const endLine = doc.lineAt(block.to).number;
+        const lineSpan = Math.max(1, endLine - startLine + 1);
+        const blockFrac = lineSpan > 1
+          ? Math.max(0, Math.min(1, (clamped - startLine) / lineSpan))
+          : subFrac;
+        const topPad = getContentTopPadding();
+        const target = Math.max(0, block.top + topPad + blockFrac * block.height);
+        scroller.scrollTop = target;
+        return target;
+      },
       getLineOffsetTop(lineNum) {
         const clamped = Math.max(1, Math.min(lineNum, view.state.doc.lines));
         const lineFrom = view.state.doc.line(clamped).from;
-        return view.lineBlockAt(lineFrom).top;
+        return view.lineBlockAt(lineFrom).top + getContentTopPadding();
       },
       scrollToLine(lineNum, focus = true) {
         const clamped = Math.max(1, Math.min(lineNum, view.state.doc.lines));

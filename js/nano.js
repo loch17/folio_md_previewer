@@ -45,6 +45,7 @@
   };
 
   let editorCtrl = null;
+  let splitSyncCtrl = null;
   let renderTimer = null;
   let autosaveTimer = null;
   let toastTimer = null;
@@ -152,6 +153,9 @@
     if (mode !== 'edit') {
       renderPreviewNow();
     }
+    if (mode === 'split') {
+      splitSyncCtrl?.scheduleRebuild();
+    }
     if (persist) savePrefs();
   }
 
@@ -251,6 +255,7 @@
         el.innerHTML = `<pre class="mermaid-error">Mermaid syntax error: ${String(err?.message || err)}</pre>`;
       }
     }
+    splitSyncCtrl?.scheduleRebuild();
   }
 
   function renderPreviewNow() {
@@ -268,6 +273,7 @@
         rawUrlPrefix: global.MdApi ? global.MdApi.getRawAssetPrefix() : '/api/raw?path=',
       });
       renderMermaidBlocks();
+      splitSyncCtrl?.scheduleRebuild();
     } catch (err) {
       preview.textContent = `Render error: ${err?.message || String(err)}`;
     }
@@ -553,9 +559,17 @@
         if (!block || !editorCtrl) return;
         const line = Number(block.dataset.sourceLine || 1);
         if (state.mode === 'preview') applyMode('split', true);
+        splitSyncCtrl?.setDriver('editor');
         editorCtrl.scrollToLine(line, true);
       });
     }
+
+    splitSyncCtrl = global.MdEditor.createSplitScrollSync({
+      editorCtrl,
+      getPreviewEl: () => $('nano-preview'),
+      isEnabled: () => state.mode === 'split',
+    });
+    splitSyncCtrl.bind();
 
     window.addEventListener('keydown', (e) => {
       const mod = e.ctrlKey || e.metaKey;
@@ -620,6 +634,9 @@
         if (!state.serverMode) {
           try { localStorage.setItem(LS_NANO_OFFLINE, val); } catch (_) {}
         }
+      },
+      onGeometryChange() {
+        splitSyncCtrl?.handleEditorGeometryChange();
       },
       onImagePaste: handleImagePaste,
     });

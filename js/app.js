@@ -141,18 +141,11 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
   };
 
   let editorCtrl = null;
+  let splitSyncCtrl = null;
   let renderTimer = null;
   let autosaveTimer = null;
   let mermaidRenderSeq = 0;
-  let activeScrollDriver = null; // 'editor' | 'preview' | null
-  let ignoreEditorScrollUntil = 0;
-  let ignorePreviewScrollUntil = 0;
-  let editorRafPending = false;
-  let previewRafPending = false;
-  let anchorRebuildRaf = 0;
-  let scrollAnchors = [];
   let cachedHeadingOffsets = [];
-  let editorMirrorEl = null;
   let statPollTimer = null;
   let paletteItems = [];
   let paletteSelectedIdx = 0;
@@ -440,7 +433,7 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
         e.preventDefault();
         const target = $('preview')?.querySelector(`#${CSS.escape(h.id)}`);
         if (target) {
-          activeScrollDriver = 'preview';
+          splitSyncCtrl?.setDriver('preview');
           target.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
       });
@@ -478,181 +471,27 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
     renderTimer = setTimeout(updatePreviewNow, 120);
   }
 
-  function ensureEditorMirror() {
-    if (editorMirrorEl) return editorMirrorEl;
-    const div = document.createElement('div');
-    div.id = 'editor-measure-mirror';
-    div.setAttribute('aria-hidden', 'true');
-    Object.assign(div.style, {
-      position: 'fixed',
-      top: '-99999px',
-      left: '-99999px',
-      visibility: 'hidden',
-      pointerEvents: 'none',
-      boxSizing: 'border-box',
-      whiteSpace: 'pre-wrap',
-      wordWrap: 'break-word',
-      overflowWrap: 'break-word',
-      overflow: 'hidden',
-    });
-    document.body.appendChild(div);
-    editorMirrorEl = div;
-    return div;
-  }
-
   function scheduleAnchorRebuild() {
-    if (anchorRebuildRaf) cancelAnimationFrame(anchorRebuildRaf);
-    anchorRebuildRaf = requestAnimationFrame(() => {
-      anchorRebuildRaf = 0;
-      rebuildScrollAnchors();
-    });
+    if (splitSyncCtrl) {
+      splitSyncCtrl.scheduleRebuild();
+      return;
+    }
+    const preview = $('preview');
+    if (preview) {
+      const previewRect = preview.getBoundingClientRect();
+      const pvScrollTop = preview.scrollTop;
+      updateCachedHeadingOffsets(preview, previewRect, pvScrollTop);
+    }
   }
 
-  function rebuildScrollAnchors() {
-    const preview = $('preview');
-    const editorEl = editorCtrl ? editorCtrl.getScrollElement() : $('editor');
+  function updateCachedHeadingOffsets(preview, previewRect, pvScrollTop) {
     if (!preview) return;
-
-    const previewRect = preview.getBoundingClientRect();
-    const pvScrollTop = preview.scrollTop;
-
-    // Cache heading offsets for zero-thrash TOC scroll-spy
     const headingEls = Array.from(preview.querySelectorAll('h1[id], h2[id], h3[id], h4[id], h5[id], h6[id]'));
     cachedHeadingOffsets = headingEls.map((h) => ({
       id: h.id,
       top: h.getBoundingClientRect().top - previewRect.top + pvScrollTop,
     }));
     updateTocScrollSpy();
-
-    if (!editorEl || editorEl.clientWidth <= 0 || preview.clientWidth <= 0 || state.viewMode !== 'split') {
-      scrollAnchors = [];
-      return;
-    }
-
-    const maxEdScroll = Math.max(0, editorEl.scrollHeight - editorEl.clientHeight);
-    const maxPvScroll = Math.max(0, preview.scrollHeight - preview.clientHeight);
-    if (maxEdScroll <= 0 || maxPvScroll <= 0) {
-      scrollAnchors = [{ edY: 0, pvY: 0 }, { edY: maxEdScroll, pvY: maxPvScroll }];
-      return;
-    }
-
-    const rawText = editorCtrl ? editorCtrl.getValue() : (editorEl.value || '');
-    const lines = rawText.split('\n');
-    const totalLines = lines.length;
-    const blockEls = Array.from(preview.querySelectorAll('[data-source-line]'));
-    const anchorItems = [];
-    let lastLine = 0;
-    for (const el of blockEls) {
-      const lineNum = Number(el.dataset.sourceLine || 0);
-      if (lineNum > lastLine && lineNum >= 1 && lineNum <= totalLines) {
-        lastLine = lineNum;
-        anchorItems.push({
-          line: lineNum,
-          pvY: el.getBoundingClientRect().top - previewRect.top + pvScrollTop,
-        });
-      }
-    }
-
-    if (anchorItems.length === 0) {
-      scrollAnchors = [{ edY: 0, pvY: 0 }, { edY: maxEdScroll, pvY: maxPvScroll }];
-      return;
-    }
-
-    const anchors = [{ edY: 0, pvY: 0 }];
-    const useCmMetrics = editorCtrl && editorCtrl.getLineOffsetTop(1) !== null;
-    if (useCmMetrics) {
-      for (const item of anchorItems) {
-        const lineTop = editorCtrl.getLineOffsetTop(item.line);
-        if (lineTop === null) continue;
-        const edY = Math.max(0, Math.min(maxEdScroll, lineTop));
-        const pvY = Math.max(0, Math.min(maxPvScroll, item.pvY));
-        const prev = anchors[anchors.length - 1];
-        if (edY > prev.edY && pvY > prev.pvY) {
-          anchors.push({ edY, pvY });
-        }
-      }
-    } else {
-      // Measure soft-wrapped textarea offsets in a single offscreen batch
-      const mirror = ensureEditorMirror();
-      const cs = getComputedStyle(editorEl);
-      mirror.style.fontFamily = cs.fontFamily;
-      mirror.style.fontSize = cs.fontSize;
-      mirror.style.lineHeight = cs.lineHeight;
-      mirror.style.letterSpacing = cs.letterSpacing;
-      mirror.style.tabSize = cs.tabSize || '2';
-      mirror.style.paddingTop = cs.paddingTop;
-      mirror.style.paddingBottom = cs.paddingBottom;
-      mirror.style.paddingLeft = cs.paddingLeft;
-      mirror.style.paddingRight = cs.paddingRight;
-      mirror.style.width = `${editorEl.clientWidth}px`;
-
-      mirror.textContent = '';
-      const frag = document.createDocumentFragment();
-      const chunkEls = [];
-      let cursorLine = 1;
-      for (const item of anchorItems) {
-        const chunkDiv = document.createElement('div');
-        if (item.line > cursorLine) {
-          const slice = lines.slice(cursorLine - 1, item.line - 1);
-          chunkDiv.textContent = slice.map((l) => (l === '' ? '\u200b' : l)).join('\n');
-        }
-        frag.appendChild(chunkDiv);
-        chunkEls.push({ div: chunkDiv, pvY: item.pvY });
-        cursorLine = item.line;
-      }
-      if (cursorLine <= totalLines) {
-        const tailDiv = document.createElement('div');
-        const slice = lines.slice(cursorLine - 1);
-        tailDiv.textContent = slice.map((l) => (l === '' ? '\u200b' : l)).join('\n');
-        frag.appendChild(tailDiv);
-      }
-      mirror.appendChild(frag);
-
-      const padTop = parseFloat(cs.paddingTop) || 0;
-      for (const entry of chunkEls) {
-        const edY = Math.max(0, Math.min(maxEdScroll, entry.div.offsetTop - padTop));
-        const pvY = Math.max(0, Math.min(maxPvScroll, entry.pvY));
-        const prev = anchors[anchors.length - 1];
-        if (edY > prev.edY && pvY > prev.pvY) {
-          anchors.push({ edY, pvY });
-        }
-      }
-    }
-
-    const tail = anchors[anchors.length - 1];
-    if (maxEdScroll > tail.edY && maxPvScroll > tail.pvY) {
-      anchors.push({ edY: maxEdScroll, pvY: maxPvScroll });
-    } else if (anchors.length > 1) {
-      tail.edY = maxEdScroll;
-      tail.pvY = maxPvScroll;
-    } else {
-      anchors.push({ edY: maxEdScroll, pvY: maxPvScroll });
-    }
-    scrollAnchors = anchors;
-  }
-
-  function interpolateScroll(anchors, value, fromKey, toKey, fallbackMaxFrom, fallbackMaxTo) {
-    if (value <= 0) return 0;
-    if (!anchors || anchors.length < 2) {
-      if (fallbackMaxFrom <= 0) return 0;
-      return Math.max(0, Math.min(fallbackMaxTo, (value / fallbackMaxFrom) * fallbackMaxTo));
-    }
-    const last = anchors[anchors.length - 1];
-    if (value >= last[fromKey]) return last[toKey];
-
-    let lo = 0;
-    let hi = anchors.length - 1;
-    while (lo + 1 < hi) {
-      const mid = (lo + hi) >> 1;
-      if (anchors[mid][fromKey] <= value) lo = mid;
-      else hi = mid;
-    }
-    const a = anchors[lo];
-    const b = anchors[hi];
-    const span = b[fromKey] - a[fromKey];
-    if (span <= 0) return a[toKey];
-    const frac = Math.max(0, Math.min(1, (value - a[fromKey]) / span));
-    return a[toKey] + (b[toKey] - a[toKey]) * frac;
   }
 
   function updateTocScrollSpy() {
@@ -671,61 +510,6 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
     }
     tocList.querySelectorAll('a').forEach((a) => {
       a.classList.toggle('is-active', a.dataset.headingId === activeId);
-    });
-  }
-
-  // --- Driver-locked, rAF-coalesced bidirectional scroll sync ---
-  function onEditorScroll() {
-    if (!state.syncScroll || activeScrollDriver === 'preview') return;
-    if (performance.now() < ignoreEditorScrollUntil) return;
-    if (editorRafPending) return;
-
-    editorRafPending = true;
-    requestAnimationFrame(() => {
-      editorRafPending = false;
-      if (!state.syncScroll || activeScrollDriver === 'preview') return;
-      if (performance.now() < ignoreEditorScrollUntil) return;
-
-      const editorEl = editorCtrl ? editorCtrl.getScrollElement() : $('editor');
-      const preview = $('preview');
-      if (!editorEl || !preview) return;
-
-      const maxEd = Math.max(0, editorEl.scrollHeight - editorEl.clientHeight);
-      const maxPv = Math.max(0, preview.scrollHeight - preview.clientHeight);
-      const targetPv = Math.round(
-        interpolateScroll(scrollAnchors, editorEl.scrollTop, 'edY', 'pvY', maxEd, maxPv)
-      );
-      if (Math.abs(preview.scrollTop - targetPv) >= 1) {
-        ignorePreviewScrollUntil = performance.now() + 180;
-        preview.scrollTop = targetPv;
-      }
-    });
-  }
-
-  function onPreviewScroll() {
-    if (previewRafPending) return;
-
-    previewRafPending = true;
-    requestAnimationFrame(() => {
-      previewRafPending = false;
-      updateTocScrollSpy();
-
-      if (!state.syncScroll || activeScrollDriver === 'editor') return;
-      if (performance.now() < ignorePreviewScrollUntil) return;
-
-      const editorEl = editorCtrl ? editorCtrl.getScrollElement() : $('editor');
-      const preview = $('preview');
-      if (!editorEl || !preview) return;
-
-      const maxEd = Math.max(0, editorEl.scrollHeight - editorEl.clientHeight);
-      const maxPv = Math.max(0, preview.scrollHeight - preview.clientHeight);
-      const targetEd = Math.round(
-        interpolateScroll(scrollAnchors, preview.scrollTop, 'pvY', 'edY', maxPv, maxEd)
-      );
-      if (Math.abs(editorEl.scrollTop - targetEd) >= 1) {
-        ignoreEditorScrollUntil = performance.now() + 180;
-        editorEl.scrollTop = targetEd;
-      }
     });
   }
 
@@ -1084,7 +868,7 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
             await openWorkspaceFile(item.path);
           }
           if (state.viewMode === 'preview') setViewMode('split');
-          activeScrollDriver = 'editor';
+          splitSyncCtrl?.setDriver('editor');
           editorCtrl.scrollToLine(item.line, true);
         });
         box.appendChild(div);
@@ -2260,35 +2044,19 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
         if (!block || !editorCtrl) return;
         const line = Number(block.dataset.sourceLine || 1);
         if (state.viewMode === 'preview') setViewMode('split');
-        activeScrollDriver = 'editor';
+        splitSyncCtrl?.setDriver('editor');
         editorCtrl.scrollToLine(line, true);
       });
-
-      preview.addEventListener('load', (e) => {
-        if (e.target && e.target.tagName === 'IMG') {
-          scheduleAnchorRebuild();
-        }
-      }, true);
-
-      ['wheel', 'pointerdown', 'touchstart'].forEach((evt) => {
-        preview.addEventListener(evt, () => { activeScrollDriver = 'preview'; }, { passive: true });
-      });
-      preview.addEventListener('scroll', onPreviewScroll, { passive: true });
     }
 
-    const editorScrollEl = editorCtrl ? editorCtrl.getScrollElement() : $('editor');
-    if (editorScrollEl) {
-      ['wheel', 'pointerdown', 'touchstart', 'keydown'].forEach((evt) => {
-        editorScrollEl.addEventListener(evt, () => { activeScrollDriver = 'editor'; }, { passive: true });
-      });
-      editorScrollEl.addEventListener('scroll', onEditorScroll, { passive: true });
-    }
-
-    if (typeof ResizeObserver === 'function') {
-      const ro = new ResizeObserver(() => scheduleAnchorRebuild());
-      if (editorScrollEl) ro.observe(editorScrollEl);
-      if (preview) ro.observe(preview);
-    }
+    splitSyncCtrl = global.MdEditor.createSplitScrollSync({
+      editorCtrl,
+      getPreviewEl: () => $('preview'),
+      isEnabled: () => state.syncScroll && state.viewMode === 'split',
+      onPreviewScrollExtra: updateTocScrollSpy,
+      onAfterRebuild: updateCachedHeadingOffsets,
+    });
+    splitSyncCtrl.bind();
 
     // Image Lightbox close
     $('image-lightbox')?.addEventListener('click', () => {
@@ -2426,6 +2194,9 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
       onCursorChange(info) {
         const posEl = $('cursor-pos');
         if (posEl) posEl.textContent = `Ln ${info.line}, Col ${info.col}`;
+      },
+      onGeometryChange() {
+        splitSyncCtrl?.handleEditorGeometryChange();
       },
       onImagePaste: handleImagePaste,
     });
