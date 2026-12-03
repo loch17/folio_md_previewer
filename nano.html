@@ -34,6 +34,8 @@
           <button type="button" class="nano-seg-btn" data-nano-mode="split" title="源码 + 预览双栏 (Alt+V 轮换)">双</button>
         </div>
 
+        <button type="button" id="btn-nano-live" class="nano-btn is-active" title="切换 CM6 即时渲染所见即所得 (Alt+L)">即时</button>
+
         <div class="nano-size-group" role="group" aria-label="预设窗口尺寸">
           <button type="button" class="nano-size-btn" data-nano-size="S" title="S: 360×440 便签 (Alt+1)">S</button>
           <button type="button" class="nano-size-btn is-active" data-nano-size="M" title="M: 460×580 速记 (Alt+2)">M</button>
@@ -45,6 +47,7 @@
       <!-- Main Body -->
       <main id="nano-body" class="nano-body mode-edit">
         <section id="nano-editor-wrap" class="nano-pane">
+          <div id="nano-cm6-host" class="cm6-host"></div>
           <textarea id="nano-editor" spellcheck="false" placeholder="随手记录灵感、时间戳笔记、公式 $E=mc^2$、代码或待办 - [ ]（Ctrl+V 可直接贴图，Ctrl+Enter 插入时间戳）..."></textarea>
         </section>
         <section id="nano-preview-wrap" class="nano-pane">
@@ -75,8 +78,10 @@
   <script src="vendor/highlight.min.js"></script>
   <script src="vendor/katex/katex.min.js"></script>
   <script src="vendor/mermaid.min.js"></script>
+  <script src="vendor/cm6-live.min.js"></script>
   <script src="js/parser.js"></script>
   <script src="js/api.js"></script>
+  <script src="js/cm6-live-plugin.js"></script>
   <script src="js/editor.js"></script>
   <script src="js/nano.js"></script>
 </body>

@@ -87,6 +87,7 @@ console.log('F(10) =', fibonacci(10));
     autosaveDelay: 1500,
     autoReloadExternal: true,
     hibernateOnClose: true,
+    livePreview: true,
     syncScroll: true,
     typewriter: false,
     focusMode: false,
@@ -188,6 +189,7 @@ console.log('F(10) =', fibonacci(10));
     merged.autosaveDelay = Math.max(500, Math.min(10000, Number(merged.autosaveDelay) || 1500));
     merged.autoReloadExternal = merged.autoReloadExternal !== false;
     merged.hibernateOnClose = merged.hibernateOnClose !== false;
+    merged.livePreview = merged.livePreview !== false;
     merged.syncScroll = merged.syncScroll !== false;
     merged.typewriter = Boolean(merged.typewriter);
     merged.focusMode = Boolean(merged.focusMode);
@@ -223,6 +225,7 @@ console.log('F(10) =', fibonacci(10));
     setValue('setting-autosave-delay', s.autosaveDelay);
     setChecked('setting-auto-reload', s.autoReloadExternal);
     setChecked('setting-hibernate-on-close', s.hibernateOnClose);
+    setChecked('setting-live-preview', s.livePreview);
     setChecked('setting-sync-scroll', s.syncScroll);
     setChecked('setting-typewriter', s.typewriter);
     setChecked('setting-focus-mode', s.focusMode);
@@ -234,6 +237,7 @@ console.log('F(10) =', fibonacci(10));
     setChecked('setting-auto-pair', s.autoPair);
     setChecked('setting-smart-enter', s.smartEnter);
 
+    $('pill-live')?.classList.toggle('is-active', s.livePreview);
     $('pill-sync')?.classList.toggle('is-active', state.syncScroll);
     $('pill-autosave')?.classList.toggle('is-active', state.autosave);
     $('pill-typewriter')?.classList.toggle('is-active', s.typewriter);
@@ -253,6 +257,7 @@ console.log('F(10) =', fibonacci(10));
     document.body.classList.toggle('focus-mode', state.focusMode);
 
     if (editorCtrl) {
+      editorCtrl.setLivePreview(s.livePreview);
       editorCtrl.setTypewriter(s.typewriter);
       editorCtrl.setOptions({
         tabSize: s.tabSize,
@@ -500,7 +505,7 @@ console.log('F(10) =', fibonacci(10));
 
   function rebuildScrollAnchors() {
     const preview = $('preview');
-    const editorEl = $('editor');
+    const editorEl = editorCtrl ? editorCtrl.getScrollElement() : $('editor');
     if (!preview) return;
 
     const previewRect = preview.getBoundingClientRect();
@@ -526,7 +531,8 @@ console.log('F(10) =', fibonacci(10));
       return;
     }
 
-    const lines = editorEl.value.split('\n');
+    const rawText = editorCtrl ? editorCtrl.getValue() : (editorEl.value || '');
+    const lines = rawText.split('\n');
     const totalLines = lines.length;
     const blockEls = Array.from(preview.querySelectorAll('[data-source-line]'));
     const anchorItems = [];
@@ -547,50 +553,64 @@ console.log('F(10) =', fibonacci(10));
       return;
     }
 
-    // Measure soft-wrapped editor offsets in a single offscreen batch
-    const mirror = ensureEditorMirror();
-    const cs = getComputedStyle(editorEl);
-    mirror.style.fontFamily = cs.fontFamily;
-    mirror.style.fontSize = cs.fontSize;
-    mirror.style.lineHeight = cs.lineHeight;
-    mirror.style.letterSpacing = cs.letterSpacing;
-    mirror.style.tabSize = cs.tabSize || '2';
-    mirror.style.paddingTop = cs.paddingTop;
-    mirror.style.paddingBottom = cs.paddingBottom;
-    mirror.style.paddingLeft = cs.paddingLeft;
-    mirror.style.paddingRight = cs.paddingRight;
-    mirror.style.width = `${editorEl.clientWidth}px`;
-
-    mirror.textContent = '';
-    const frag = document.createDocumentFragment();
-    const chunkEls = [];
-    let cursorLine = 1;
-    for (const item of anchorItems) {
-      const chunkDiv = document.createElement('div');
-      if (item.line > cursorLine) {
-        const slice = lines.slice(cursorLine - 1, item.line - 1);
-        chunkDiv.textContent = slice.map((l) => (l === '' ? '\u200b' : l)).join('\n');
-      }
-      frag.appendChild(chunkDiv);
-      chunkEls.push({ div: chunkDiv, pvY: item.pvY });
-      cursorLine = item.line;
-    }
-    if (cursorLine <= totalLines) {
-      const tailDiv = document.createElement('div');
-      const slice = lines.slice(cursorLine - 1);
-      tailDiv.textContent = slice.map((l) => (l === '' ? '\u200b' : l)).join('\n');
-      frag.appendChild(tailDiv);
-    }
-    mirror.appendChild(frag);
-
-    const padTop = parseFloat(cs.paddingTop) || 0;
     const anchors = [{ edY: 0, pvY: 0 }];
-    for (const entry of chunkEls) {
-      const edY = Math.max(0, Math.min(maxEdScroll, entry.div.offsetTop - padTop));
-      const pvY = Math.max(0, Math.min(maxPvScroll, entry.pvY));
-      const prev = anchors[anchors.length - 1];
-      if (edY > prev.edY && pvY > prev.pvY) {
-        anchors.push({ edY, pvY });
+    const useCmMetrics = editorCtrl && editorCtrl.getLineOffsetTop(1) !== null;
+    if (useCmMetrics) {
+      for (const item of anchorItems) {
+        const lineTop = editorCtrl.getLineOffsetTop(item.line);
+        if (lineTop === null) continue;
+        const edY = Math.max(0, Math.min(maxEdScroll, lineTop));
+        const pvY = Math.max(0, Math.min(maxPvScroll, item.pvY));
+        const prev = anchors[anchors.length - 1];
+        if (edY > prev.edY && pvY > prev.pvY) {
+          anchors.push({ edY, pvY });
+        }
+      }
+    } else {
+      // Measure soft-wrapped textarea offsets in a single offscreen batch
+      const mirror = ensureEditorMirror();
+      const cs = getComputedStyle(editorEl);
+      mirror.style.fontFamily = cs.fontFamily;
+      mirror.style.fontSize = cs.fontSize;
+      mirror.style.lineHeight = cs.lineHeight;
+      mirror.style.letterSpacing = cs.letterSpacing;
+      mirror.style.tabSize = cs.tabSize || '2';
+      mirror.style.paddingTop = cs.paddingTop;
+      mirror.style.paddingBottom = cs.paddingBottom;
+      mirror.style.paddingLeft = cs.paddingLeft;
+      mirror.style.paddingRight = cs.paddingRight;
+      mirror.style.width = `${editorEl.clientWidth}px`;
+
+      mirror.textContent = '';
+      const frag = document.createDocumentFragment();
+      const chunkEls = [];
+      let cursorLine = 1;
+      for (const item of anchorItems) {
+        const chunkDiv = document.createElement('div');
+        if (item.line > cursorLine) {
+          const slice = lines.slice(cursorLine - 1, item.line - 1);
+          chunkDiv.textContent = slice.map((l) => (l === '' ? '\u200b' : l)).join('\n');
+        }
+        frag.appendChild(chunkDiv);
+        chunkEls.push({ div: chunkDiv, pvY: item.pvY });
+        cursorLine = item.line;
+      }
+      if (cursorLine <= totalLines) {
+        const tailDiv = document.createElement('div');
+        const slice = lines.slice(cursorLine - 1);
+        tailDiv.textContent = slice.map((l) => (l === '' ? '\u200b' : l)).join('\n');
+        frag.appendChild(tailDiv);
+      }
+      mirror.appendChild(frag);
+
+      const padTop = parseFloat(cs.paddingTop) || 0;
+      for (const entry of chunkEls) {
+        const edY = Math.max(0, Math.min(maxEdScroll, entry.div.offsetTop - padTop));
+        const pvY = Math.max(0, Math.min(maxPvScroll, entry.pvY));
+        const prev = anchors[anchors.length - 1];
+        if (edY > prev.edY && pvY > prev.pvY) {
+          anchors.push({ edY, pvY });
+        }
       }
     }
 
@@ -661,7 +681,7 @@ console.log('F(10) =', fibonacci(10));
       if (!state.syncScroll || activeScrollDriver === 'preview') return;
       if (performance.now() < ignoreEditorScrollUntil) return;
 
-      const editorEl = $('editor');
+      const editorEl = editorCtrl ? editorCtrl.getScrollElement() : $('editor');
       const preview = $('preview');
       if (!editorEl || !preview) return;
 
@@ -688,7 +708,7 @@ console.log('F(10) =', fibonacci(10));
       if (!state.syncScroll || activeScrollDriver === 'editor') return;
       if (performance.now() < ignorePreviewScrollUntil) return;
 
-      const editorEl = $('editor');
+      const editorEl = editorCtrl ? editorCtrl.getScrollElement() : $('editor');
       const preview = $('preview');
       if (!editorEl || !preview) return;
 
@@ -1422,6 +1442,18 @@ console.log('F(10) =', fibonacci(10));
         },
       },
       {
+        name: 'live',
+        aliases: ['wysiwyg', 'rich'],
+        argsHint: '[on|off]',
+        group: '模式',
+        description: '开启或关闭即时渲染所见即所得 (CM6 Live Preview)',
+        argOptions: [
+          { id: 'on', label: '开启即时渲染模式' },
+          { id: 'off', label: '切回纯文本源码模式' },
+        ],
+        run: (arg) => toggleLivePreview(parseToggleArg(arg, state.settings.livePreview)),
+      },
+      {
         name: 'nano',
         aliases: ['shorthand', 'quick', 'note'],
         argsHint: '',
@@ -1843,6 +1875,12 @@ console.log('F(10) =', fibonacci(10));
     showToast(next ? '已进入专注模式' : '已退出专注模式', 'info', 1600);
   }
 
+  function toggleLivePreview(forceVal) {
+    const next = typeof forceVal === 'boolean' ? forceVal : !state.settings.livePreview;
+    updateSetting('livePreview', next);
+    showToast(next ? '已开启 CM6 即时渲染所见即所得' : '已切换为纯源码模式', 'info', 1600);
+  }
+
   function toggleTypewriter(forceVal) {
     if (!editorCtrl) return;
     const next = typeof forceVal === 'boolean' ? forceVal : !state.settings.typewriter;
@@ -2020,6 +2058,7 @@ console.log('F(10) =', fibonacci(10));
     });
 
     // Editor & Writing
+    $('setting-live-preview')?.addEventListener('change', (e) => updateSetting('livePreview', e.target.checked));
     $('setting-sync-scroll')?.addEventListener('change', (e) => updateSetting('syncScroll', e.target.checked));
     $('setting-typewriter')?.addEventListener('change', (e) => updateSetting('typewriter', e.target.checked));
     $('setting-focus-mode')?.addEventListener('change', (e) => updateSetting('focusMode', e.target.checked));
@@ -2100,6 +2139,7 @@ console.log('F(10) =', fibonacci(10));
     $('btn-save')?.addEventListener('click', () => saveCurrentFile(false));
     $('btn-command-palette')?.addEventListener('click', () => openCommandPalette('/'));
 
+    $('pill-live')?.addEventListener('click', () => toggleLivePreview());
     $('pill-nano')?.addEventListener('click', () => global.MdApi?.openNanoWindow(null));
     $('pill-sync')?.addEventListener('click', () => toggleSyncScroll());
     $('pill-autosave')?.addEventListener('click', () => toggleAutosave());
@@ -2216,17 +2256,17 @@ console.log('F(10) =', fibonacci(10));
       preview.addEventListener('scroll', onPreviewScroll, { passive: true });
     }
 
-    const editorEl = $('editor');
-    if (editorEl) {
+    const editorScrollEl = editorCtrl ? editorCtrl.getScrollElement() : $('editor');
+    if (editorScrollEl) {
       ['wheel', 'pointerdown', 'touchstart', 'keydown'].forEach((evt) => {
-        editorEl.addEventListener(evt, () => { activeScrollDriver = 'editor'; }, { passive: true });
+        editorScrollEl.addEventListener(evt, () => { activeScrollDriver = 'editor'; }, { passive: true });
       });
-      editorEl.addEventListener('scroll', onEditorScroll, { passive: true });
+      editorScrollEl.addEventListener('scroll', onEditorScroll, { passive: true });
     }
 
     if (typeof ResizeObserver === 'function') {
       const ro = new ResizeObserver(() => scheduleAnchorRebuild());
-      if (editorEl) ro.observe(editorEl);
+      if (editorScrollEl) ro.observe(editorScrollEl);
       if (preview) ro.observe(preview);
     }
 
@@ -2318,8 +2358,7 @@ console.log('F(10) =', fibonacci(10));
         e.preventDefault();
         openCommandPalette('');
       } else if (mod && e.key.toLowerCase() === 'k') {
-        const ed = $('editor');
-        if (document.activeElement !== ed || ed.selectionStart === ed.selectionEnd) {
+        if (!editorCtrl?.isFocused() || !editorCtrl?.hasSelection()) {
           e.preventDefault();
           openCommandPalette('/');
         }
@@ -2349,6 +2388,13 @@ console.log('F(10) =', fibonacci(10));
 
     const editorEl = $('editor');
     editorCtrl = global.MdEditor.createEditorController(editorEl, {
+      hostEl: $('editor-cm6-host'),
+      livePreview: state.settings.livePreview,
+      getAssetContext: () => ({
+        docPath: state.currentPath,
+        serverMode: state.serverMode,
+        rawUrlPrefix: global.MdApi ? global.MdApi.getRawAssetPrefix() : '/api/raw?path=',
+      }),
       onInput(val) {
         setDirty(true);
         scheduleRender();
@@ -2368,6 +2414,7 @@ console.log('F(10) =', fibonacci(10));
 
     global.MdThemes.bindEvents(() => {
       renderMermaidBlocks();
+      editorCtrl?.refreshLive();
     });
 
     bindResizers();

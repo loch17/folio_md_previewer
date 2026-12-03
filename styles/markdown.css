@@ -300,3 +300,188 @@
   cursor: zoom-in;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
 }
+
+/* =====================================================================
+ * CodeMirror 6 Hybrid Live Preview (Route A: Obsidian/Typora Inline)
+ * ===================================================================== */
+.cm6-host {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.cm6-host .cm-editor {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+}
+
+.cm-live-h {
+  font-family: var(--md-font-family);
+  color: var(--panel-accent);
+  font-weight: 700;
+}
+.cm-live-h1 { font-size: 1.65em; line-height: 1.35; padding-top: 4px; padding-bottom: 4px; }
+.cm-live-h2 { font-size: 1.38em; line-height: 1.4; padding-top: 3px; }
+.cm-live-h3 { font-size: 1.18em; line-height: 1.45; }
+.cm-live-h4 { font-size: 1.06em; }
+.cm-live-h5, .cm-live-h6 { font-size: 0.98em; color: var(--panel-muted); }
+
+.cm-live-bold {
+  font-weight: 700;
+  color: var(--panel-fg);
+}
+.cm-live-italic {
+  font-style: italic;
+}
+.cm-live-strike {
+  text-decoration: line-through;
+  color: var(--panel-muted);
+}
+
+.cm-live-inline-code {
+  font-family: var(--md-mono-family);
+  font-size: 0.9em;
+  background: var(--panel-code-bg);
+  color: var(--panel-accent);
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+
+.cm-live-code-line {
+  background: var(--panel-code-bg);
+  font-family: var(--md-mono-family);
+}
+.cm-live-fence-muted {
+  color: var(--panel-muted);
+  opacity: 0.65;
+  font-size: 0.85em;
+}
+
+.cm-live-quote-line {
+  border-left: 3px solid var(--panel-accent);
+  padding-left: 12px !important;
+  color: var(--panel-muted);
+  background: color-mix(in srgb, var(--panel-code-bg) 55%, transparent);
+}
+.cm-live-alert-note { border-left-color: var(--alert-note-fg); }
+.cm-live-alert-tip { border-left-color: var(--alert-tip-fg); }
+.cm-live-alert-important { border-left-color: var(--syn-constant); }
+.cm-live-alert-warning { border-left-color: var(--alert-warn-fg); }
+.cm-live-alert-caution { border-left-color: var(--alert-danger-fg); }
+
+.cm-live-fm-line {
+  background: var(--panel-code-bg);
+  color: var(--panel-muted);
+  font-size: 0.9em;
+}
+
+.cm-live-task-cb {
+  accent-color: var(--panel-accent);
+  width: 14px;
+  height: 14px;
+  vertical-align: middle;
+  margin: 0 2px;
+  cursor: pointer;
+}
+
+.cm-live-hr {
+  display: block;
+  width: 100%;
+  height: 2px;
+  margin: 10px 0;
+  background: var(--panel-border);
+  border-radius: 1px;
+  cursor: text;
+}
+
+.cm-live-link {
+  color: var(--panel-link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.cm-live-math-inline {
+  display: inline-block;
+  padding: 0 3px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.cm-live-math-inline:hover {
+  background: var(--panel-hover);
+}
+
+.cm-live-math-block {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--panel-code-bg) 50%, transparent);
+  text-align: center;
+  overflow-x: auto;
+  cursor: pointer;
+}
+.cm-live-math-block:hover {
+  outline: 1px dashed var(--panel-accent);
+}
+
+.cm-live-mermaid {
+  margin: 8px 0;
+  padding: 12px;
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  background: var(--panel-code-bg);
+  text-align: center;
+  overflow-x: auto;
+  cursor: pointer;
+}
+.cm-live-mermaid svg {
+  max-width: 100%;
+  height: auto;
+}
+.cm-live-mermaid:hover {
+  border-color: var(--panel-accent);
+}
+.cm-live-mermaid-loading {
+  font-size: 12px;
+  color: var(--panel-muted);
+}
+
+.cm-live-table {
+  margin: 8px 0;
+  padding: 4px 6px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  overflow-x: auto;
+  cursor: pointer;
+}
+.cm-live-table:hover {
+  border-color: var(--panel-border);
+}
+.cm-live-table table {
+  margin: 0;
+}
+
+.cm-live-image-wrap {
+  display: inline-block;
+  margin: 4px 0;
+  cursor: pointer;
+}
+.cm-live-image-wrap.is-fallback {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--panel-code-bg);
+  color: var(--panel-muted);
+  font-size: 12px;
+}
+.cm-live-image {
+  max-width: min(100%, 420px);
+  max-height: 220px;
+  height: auto;
+  border-radius: 6px;
+  border: 1px solid var(--panel-border);
+  vertical-align: middle;
+}

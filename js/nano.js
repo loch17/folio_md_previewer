@@ -39,6 +39,7 @@
     mode: 'edit', // edit | preview | split
     sizePreset: 'M',
     alwaysOnTop: true,
+    livePreview: true,
     workspaceFiles: [],
   };
 
@@ -88,6 +89,7 @@
         if (['edit', 'preview', 'split'].includes(p.mode)) state.mode = p.mode;
         if (SIZE_PRESETS[p.sizePreset]) state.sizePreset = p.sizePreset;
         if (typeof p.alwaysOnTop === 'boolean') state.alwaysOnTop = p.alwaysOnTop;
+        if (typeof p.livePreview === 'boolean') state.livePreview = p.livePreview;
         if (typeof p.lastFile === 'string' && p.lastFile.trim()) state.currentPath = p.lastFile.trim();
       }
     } catch (_) {
@@ -103,6 +105,7 @@
           mode: state.mode,
           sizePreset: state.sizePreset,
           alwaysOnTop: state.alwaysOnTop,
+          livePreview: state.livePreview,
           lastFile: state.currentPath,
         })
       );
@@ -170,6 +173,16 @@
     savePrefs();
   }
 
+  function applyLivePreview(enabled, persist = true) {
+    state.livePreview = Boolean(enabled);
+    const liveBtn = $('btn-nano-live');
+    if (liveBtn) liveBtn.classList.toggle('is-active', state.livePreview);
+    if (editorCtrl && typeof editorCtrl.setLivePreview === 'function') {
+      editorCtrl.setLivePreview(state.livePreview);
+    }
+    if (persist) savePrefs();
+  }
+
   function applyAlwaysOnTop(enabled, applyNative = true) {
     state.alwaysOnTop = Boolean(enabled);
     const pinBtn = $('btn-nano-pin');
@@ -181,6 +194,16 @@
       global.MdApi.setNanoAlwaysOnTop(state.alwaysOnTop).catch(() => {});
     }
     savePrefs();
+  }
+
+  function applyLivePreview(enabled, persist = true) {
+    state.livePreview = Boolean(enabled);
+    const liveBtn = $('btn-nano-live');
+    if (liveBtn) liveBtn.classList.toggle('is-active', state.livePreview);
+    if (editorCtrl && typeof editorCtrl.setLivePreview === 'function') {
+      editorCtrl.setLivePreview(state.livePreview);
+    }
+    if (persist) savePrefs();
   }
 
   async function renderMermaidBlocks() {
@@ -454,6 +477,11 @@
       showNanoToast(state.alwaysOnTop ? '已置顶常驻前台' : '已取消窗口置顶', 1400);
     });
 
+    $('btn-nano-live')?.addEventListener('click', () => {
+      applyLivePreview(!state.livePreview, true);
+      showNanoToast(state.livePreview ? '已开启即时渲染' : '已切回纯源码', 1400);
+    });
+
     $('btn-nano-open-main')?.addEventListener('click', async () => {
       if (state.dirty) await saveNanoFile(true);
       if (global.MdApi?.openMainWithFile) {
@@ -531,6 +559,10 @@
           const order = ['edit', 'preview', 'split'];
           const next = order[(order.indexOf(state.mode) + 1) % order.length];
           applyMode(next, true);
+        } else if (k === 'l') {
+          e.preventDefault();
+          applyLivePreview(!state.livePreview, true);
+          showNanoToast(state.livePreview ? '已开启即时渲染' : '已切回纯源码', 1400);
         }
       }
     });
@@ -539,6 +571,7 @@
       if (e.key === LS_THEMES) {
         syncThemeFromStorage();
         renderMermaidBlocks();
+        editorCtrl?.refreshLive();
       }
     });
   }
@@ -548,6 +581,13 @@
     loadPrefs();
 
     editorCtrl = global.MdEditor.createEditorController($('nano-editor'), {
+      hostEl: $('nano-cm6-host'),
+      livePreview: state.livePreview,
+      getAssetContext: () => ({
+        docPath: state.currentPath,
+        serverMode: state.serverMode,
+        rawUrlPrefix: global.MdApi ? global.MdApi.getRawAssetPrefix() : '/api/raw?path=',
+      }),
       onInput(val) {
         setDirty(true);
         scheduleRender();
@@ -580,6 +620,7 @@
     const initialTarget = (info && info.initial_file) || paramFile || state.currentPath || 'nano_notes.md';
 
     applyMode(state.mode, false);
+    applyLivePreview(state.livePreview, false);
     applySizePreset(state.sizePreset, state.desktopMode);
     applyAlwaysOnTop(state.alwaysOnTop, state.desktopMode);
     await openNanoFile(initialTarget);

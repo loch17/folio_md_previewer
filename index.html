@@ -141,6 +141,7 @@
             </div>
           </div>
 
+          <div id="editor-cm6-host" class="cm6-host"></div>
           <textarea id="editor" spellcheck="false" placeholder="在这里输入、拖入文件或粘贴图片 (Ctrl+V)..."></textarea>
         </section>
 
@@ -168,6 +169,7 @@
       </div>
       <div class="status-right">
         <div id="status-mode-pills" class="status-mode-pills">
+          <button type="button" id="pill-live" class="status-mode-pill" title="切换 CM6 即时渲染所见即所得 (/live)">即时渲染</button>
           <button type="button" id="pill-nano" class="status-mode-pill" title="打开独立 Nano 速记置顶窗 (/nano)">Nano</button>
           <button type="button" id="pill-sync" class="status-mode-pill" title="切换行级同步滚动 (/sync)">同步</button>
           <button type="button" id="pill-autosave" class="status-mode-pill" title="切换自动保存 (/autosave)">自动保存</button>
@@ -308,6 +310,16 @@
           <section id="settings-pane-editor" class="settings-pane" hidden>
             <div class="setting-section">
               <div class="setting-section-title">写作体验模式</div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">即时渲染所见即所得 (Live Preview · CM6)</div>
+                  <div class="setting-desc">日常隐藏 Markdown 符号并原位渲染标题、表格、公式与图表，仅在光标所在行/块展开源码</div>
+                </div>
+                <label class="toggle-switch">
+                  <input id="setting-live-preview" type="checkbox">
+                  <span class="toggle-slider"></span>
+                </label>
+              </div>
               <div class="setting-row">
                 <div class="setting-info">
                   <div class="setting-label">行级双向同步滚动</div>
@@ -648,9 +660,11 @@
   <script src="vendor/highlight.min.js"></script>
   <script src="vendor/katex/katex.min.js"></script>
   <script src="vendor/mermaid.min.js"></script>
+  <script src="vendor/cm6-live.min.js"></script>
   <script src="js/parser.js"></script>
   <script src="js/api.js"></script>
   <script src="js/themes.js"></script>
+  <script src="js/cm6-live-plugin.js"></script>
   <script src="js/editor.js"></script>
   <script src="js/app.js"></script>
 </body>

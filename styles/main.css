@@ -621,13 +621,15 @@ select {
   tab-size: 2;
 }
 
-.view-editor #editor {
+.view-editor #editor,
+.view-editor #editor-cm6-host .cm-content {
   max-width: var(--reading-width);
   margin: 0 auto;
   padding: 36px 28px;
 }
 
-#editor.is-typewriter {
+#editor.is-typewriter,
+#editor-cm6-host.is-typewriter .cm-content {
   padding-top: 42vh;
   padding-bottom: 48vh;
 }

@@ -1,5 +1,6 @@
 /**
- * js/editor.js — Typora-grade Markdown editor controller, shortcuts, smart lists, & Find/Replace.
+ * js/editor.js — Typora-grade Markdown editor controller (CM6 Live Preview + Textarea fallback),
+ * shortcuts, smart lists, & Find/Replace.
  */
 (function (global) {
   'use strict';
@@ -16,7 +17,11 @@
   function createEditorController(textarea, callbacks = {}) {
     if (!textarea) throw new Error('Editor textarea element is required');
 
+    const hostEl = callbacks.hostEl || null;
+    const cmAvailable = Boolean(hostEl && global.MdCm6Plugin && typeof global.MdCm6Plugin.createLiveView === 'function');
+
     let typewriterEnabled = false;
+    let livePreviewEnabled = callbacks.livePreview !== false;
     let findMatches = [];
     let currentMatchIdx = -1;
     const options = {
@@ -25,11 +30,77 @@
       smartEnter: true,
     };
 
-    function notifyChange() {
-      if (typeof callbacks.onInput === 'function') {
-        callbacks.onInput(textarea.value);
+    let cmCtrl = null;
+    if (cmAvailable) {
+      cmCtrl = global.MdCm6Plugin.createLiveView(hostEl, {
+        initialValue: textarea.value || '',
+        placeholder: textarea.getAttribute('placeholder') || '',
+        livePreview: livePreviewEnabled,
+        tabSize: options.tabSize,
+        autoPair: options.autoPair,
+        smartEnter: options.smartEnter,
+        getAssetContext: callbacks.getAssetContext,
+        onInput(val) {
+          if (typeof callbacks.onInput === 'function') callbacks.onInput(val);
+        },
+        onCursorChange(info) {
+          if (typeof callbacks.onCursorChange === 'function') callbacks.onCursorChange(info);
+          if (typewriterEnabled && cmCtrl) cmCtrl.keepCaretCentered();
+        },
+        onImagePaste: callbacks.onImagePaste,
+      });
+      textarea.hidden = true;
+      hostEl.hidden = false;
+    } else if (hostEl) {
+      hostEl.hidden = true;
+      textarea.hidden = false;
+    }
+
+    function getValue() {
+      return cmCtrl ? cmCtrl.getValue() : textarea.value;
+    }
+
+    function setValue(text) {
+      const str = String(text || '');
+      if (cmCtrl) {
+        cmCtrl.setValue(str);
+      } else {
+        textarea.value = str;
       }
       updateCursorStatus();
+    }
+
+    function getSelectionOffsets() {
+      if (cmCtrl) return cmCtrl.getSelectionOffsets();
+      return {
+        start: textarea.selectionStart || 0,
+        end: textarea.selectionEnd || 0,
+        head: textarea.selectionEnd || 0,
+      };
+    }
+
+    function setSelectionOffsets(start, end) {
+      if (cmCtrl) {
+        cmCtrl.setSelectionOffsets(start, end);
+      } else {
+        textarea.focus();
+        textarea.setSelectionRange(start, end !== undefined ? end : start);
+      }
+    }
+
+    function notifyChange() {
+      if (typeof callbacks.onInput === 'function') {
+        callbacks.onInput(getValue());
+      }
+      updateCursorStatus();
+    }
+
+    function getCursorInfo() {
+      if (cmCtrl) return cmCtrl.getCursorInfo();
+      const pos = textarea.selectionStart || 0;
+      const before = textarea.value.slice(0, pos);
+      const lines = before.split('\n');
+      return { line: lines.length, col: lines[lines.length - 1].length + 1, pos };
     }
 
     function updateCursorStatus() {
@@ -42,16 +113,8 @@
       }
     }
 
-    function getCursorInfo() {
-      const pos = textarea.selectionStart || 0;
-      const before = textarea.value.slice(0, pos);
-      const lines = before.split('\n');
-      const line = lines.length;
-      const col = lines[lines.length - 1].length + 1;
-      return { line, col, pos };
-    }
-
     function getTopVisibleLine() {
+      if (cmCtrl) return cmCtrl.getTopVisibleLine();
       const style = getComputedStyle(textarea);
       const lineHeight = parseFloat(style.lineHeight) || 24;
       const padTop = parseFloat(style.paddingTop) || 0;
@@ -60,6 +123,11 @@
     }
 
     function scrollToLine(lineNum, focus = true) {
+      if (cmCtrl) {
+        cmCtrl.scrollToLine(lineNum, focus);
+        updateCursorStatus();
+        return;
+      }
       const lines = textarea.value.split('\n');
       const clamped = Math.max(1, Math.min(lineNum, lines.length));
       let offset = 0;
@@ -78,6 +146,10 @@
     }
 
     function keepCaretCentered() {
+      if (cmCtrl) {
+        cmCtrl.keepCaretCentered();
+        return;
+      }
       const { line } = getCursorInfo();
       const style = getComputedStyle(textarea);
       const lineHeight = parseFloat(style.lineHeight) || 24;
@@ -90,6 +162,10 @@
     }
 
     function insertText(replacement, selStart = null, selEnd = null, newSelOffsetStart = null, newSelOffsetEnd = null) {
+      if (cmCtrl) {
+        cmCtrl.insertText(replacement, selStart, selEnd, newSelOffsetStart, newSelOffsetEnd);
+        return;
+      }
       textarea.focus();
       const start = selStart !== null ? selStart : textarea.selectionStart;
       const end = selEnd !== null ? selEnd : textarea.selectionEnd;
@@ -113,21 +189,19 @@
       notifyChange();
     }
 
-    function wrapSelection(prefix, suffix, placeholder = '文本') {
-      const start = textarea.selectionStart;
-      const end = textarea.selectionEnd;
-      const selected = textarea.value.slice(start, end);
+    function wrapSelection(prefix, suffix, placeholderText = '文本') {
+      const { start, end } = getSelectionOffsets();
+      const selected = getValue().slice(start, end);
       if (selected) {
         insertText(`${prefix}${selected}${suffix}`, start, end, prefix.length, prefix.length + selected.length);
       } else {
-        insertText(`${prefix}${placeholder}${suffix}`, start, end, prefix.length, prefix.length + placeholder.length);
+        insertText(`${prefix}${placeholderText}${suffix}`, start, end, prefix.length, prefix.length + placeholderText.length);
       }
     }
 
     function toggleLinePrefix(prefix, replacePattern = null) {
-      const val = textarea.value;
-      const start = textarea.selectionStart;
-      const end = textarea.selectionEnd;
+      const val = getValue();
+      const { start, end } = getSelectionOffsets();
       const lineStart = val.lastIndexOf('\n', start - 1) + 1;
       let lineEnd = val.indexOf('\n', end);
       if (lineEnd === -1) lineEnd = val.length;
@@ -147,9 +221,8 @@
     }
 
     function applyFormat(action) {
-      const start = textarea.selectionStart;
-      const end = textarea.selectionEnd;
-      const sel = textarea.value.slice(start, end);
+      const { start, end } = getSelectionOffsets();
+      const sel = getValue().slice(start, end);
 
       switch (action) {
         case 'bold':
@@ -186,7 +259,7 @@
           toggleLinePrefix('- ');
           break;
         case 'ol': {
-          const val = textarea.value;
+          const val = getValue();
           const lineStart = val.lastIndexOf('\n', start - 1) + 1;
           let lineEnd = val.indexOf('\n', end);
           if (lineEnd === -1) lineEnd = val.length;
@@ -248,9 +321,7 @@
       const dedentRe = new RegExp(`^(?:\t| {1,${options.tabSize}})`);
 
       const transformed = lines.map((line) => {
-        if (shiftKey) {
-          return line.replace(dedentRe, '');
-        }
+        if (shiftKey) return line.replace(dedentRe, '');
         return indent + line;
       });
       const result = transformed.join('\n');
@@ -267,58 +338,43 @@
       const lineStart = val.lastIndexOf('\n', start - 1) + 1;
       const currentLine = val.slice(lineStart, start);
 
-      // Task list item: - [ ] or - [x] or * [ ]
       let m = currentLine.match(/^(\s*)([-*])\s+\[([ xX])\]\s*(.*)$/);
       if (m) {
         e.preventDefault();
-        if (!m[4].trim()) {
-          insertText('\n', lineStart, start, 1, 1);
-        } else {
-          insertText(`\n${m[1]}${m[2]} [ ] `, start, start, m[1].length + m[2].length + 6, m[1].length + m[2].length + 6);
-        }
+        if (!m[4].trim()) insertText('\n', lineStart, start, 1, 1);
+        else insertText(`\n${m[1]}${m[2]} [ ] `, start, start, m[1].length + m[2].length + 6, m[1].length + m[2].length + 6);
         return true;
       }
-
-      // Unordered list item: - or * or +
       m = currentLine.match(/^(\s*)([-*+])\s+(.*)$/);
       if (m) {
         e.preventDefault();
-        if (!m[3].trim()) {
-          insertText('\n', lineStart, start, 1, 1);
-        } else {
+        if (!m[3].trim()) insertText('\n', lineStart, start, 1, 1);
+        else {
           const cont = `\n${m[1]}${m[2]} `;
           insertText(cont, start, start, cont.length, cont.length);
         }
         return true;
       }
-
-      // Ordered list item: 1.
       m = currentLine.match(/^(\s*)(\d+)\.\s+(.*)$/);
       if (m) {
         e.preventDefault();
-        if (!m[3].trim()) {
-          insertText('\n', lineStart, start, 1, 1);
-        } else {
-          const nextNum = Number(m[2]) + 1;
-          const cont = `\n${m[1]}${nextNum}. `;
+        if (!m[3].trim()) insertText('\n', lineStart, start, 1, 1);
+        else {
+          const cont = `\n${m[1]}${Number(m[2]) + 1}. `;
           insertText(cont, start, start, cont.length, cont.length);
         }
         return true;
       }
-
-      // Blockquote continuation
       m = currentLine.match(/^(\s*>\s?)(.*)$/);
       if (m) {
         e.preventDefault();
-        if (!m[2].trim()) {
-          insertText('\n', lineStart, start, 1, 1);
-        } else {
+        if (!m[2].trim()) insertText('\n', lineStart, start, 1, 1);
+        else {
           const cont = `\n${m[1]}`;
           insertText(cont, start, start, cont.length, cont.length);
         }
         return true;
       }
-
       return false;
     }
 
@@ -336,14 +392,11 @@
         insertText(`${e.key}${sel}${close}`, start, end, 1, 1 + sel.length);
         return true;
       }
-
-      // Skip over closing char if typing the matching close quote/backtick
       if (e.key === close && val[start] === close) {
         e.preventDefault();
         textarea.setSelectionRange(start + 1, start + 1);
         return true;
       }
-
       const nextChar = val[start] || '';
       if (!nextChar || /[\s)\]}\n.,;:]/.test(nextChar)) {
         e.preventDefault();
@@ -369,9 +422,7 @@
       if (!query) return null;
       const flags = findCaseSensitive ? 'g' : 'gi';
       try {
-        if (findUseRegex) {
-          return new RegExp(query, flags);
-        }
+        if (findUseRegex) return new RegExp(query, flags);
         const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         return new RegExp(escaped, flags);
       } catch (_) {
@@ -381,12 +432,13 @@
 
     function recomputeMatches(selectFirst = false) {
       const q = findInput ? findInput.value : '';
+      const text = getValue();
       findMatches = [];
       currentMatchIdx = -1;
       const re = buildSearchRegex(q);
       if (re && q) {
         let m;
-        while ((m = re.exec(textarea.value)) !== null) {
+        while ((m = re.exec(text)) !== null) {
           if (m[0].length === 0) {
             re.lastIndex++;
             continue;
@@ -395,17 +447,14 @@
           if (findMatches.length >= 2000) break;
         }
       }
-      if (selectFirst && findMatches.length > 0) {
-        selectMatch(0);
-      } else {
-        updateFindCounter();
-      }
+      if (selectFirst && findMatches.length > 0) selectMatch(0);
+      else updateFindCounter();
     }
 
     function updateFindCounter() {
       if (!findCountEl) return;
       if (findMatches.length === 0) {
-        findCountEl.textContent = findInput && findInput.value ? '0/0' : '0/0';
+        findCountEl.textContent = '0/0';
       } else {
         findCountEl.textContent = `${currentMatchIdx + 1}/${findMatches.length}`;
       }
@@ -418,13 +467,14 @@
       }
       currentMatchIdx = ((idx % findMatches.length) + findMatches.length) % findMatches.length;
       const match = findMatches[currentMatchIdx];
-      textarea.focus();
-      textarea.setSelectionRange(match.start, match.end);
-      const beforeLines = textarea.value.slice(0, match.start).split('\n').length;
-      const lh = parseFloat(getComputedStyle(textarea).lineHeight) || 24;
-      textarea.scrollTop = Math.max(0, (beforeLines - 3) * lh);
+      setSelectionOffsets(match.start, match.end);
+      if (!cmCtrl) {
+        const beforeLines = textarea.value.slice(0, match.start).split('\n').length;
+        const lh = parseFloat(getComputedStyle(textarea).lineHeight) || 24;
+        textarea.scrollTop = Math.max(0, (beforeLines - 3) * lh);
+      }
       updateFindCounter();
-      if (findInput && document.activeElement !== textarea) {
+      if (findInput && document.activeElement !== findInput) {
         findInput.focus();
       }
     }
@@ -433,7 +483,8 @@
       if (!findBar) return;
       findBar.hidden = false;
       if (replaceRow) replaceRow.hidden = !withReplace;
-      const sel = textarea.value.slice(textarea.selectionStart, textarea.selectionEnd);
+      const { start, end } = getSelectionOffsets();
+      const sel = getValue().slice(start, end);
       if (sel && !sel.includes('\n') && findInput) {
         findInput.value = sel;
       }
@@ -446,7 +497,8 @@
 
     function closeFind() {
       if (findBar) findBar.hidden = true;
-      textarea.focus();
+      if (cmCtrl) cmCtrl.focus();
+      else textarea.focus();
     }
 
     function replaceOne() {
@@ -466,9 +518,10 @@
       const re = buildSearchRegex(q);
       if (!re || !q) return;
       const rep = replaceInput ? replaceInput.value : '';
-      const newVal = textarea.value.replace(re, rep);
-      if (newVal !== textarea.value) {
-        insertText(newVal, 0, textarea.value.length, 0, 0);
+      const cur = getValue();
+      const newVal = cur.replace(re, rep);
+      if (newVal !== cur) {
+        insertText(newVal, 0, cur.length, 0, 0);
         recomputeMatches(false);
       }
     }
@@ -511,16 +564,54 @@
       });
     }
 
-    // Event bindings on textarea
-    textarea.addEventListener('input', notifyChange);
-    textarea.addEventListener('click', updateCursorStatus);
+    function handleFormatShortcuts(e) {
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod || e.altKey) return false;
+      const k = e.key.toLowerCase();
+      if (k === 'b') { e.preventDefault(); applyFormat('bold'); return true; }
+      if (k === 'i') { e.preventDefault(); applyFormat('italic'); return true; }
+      if (k === 'e') { e.preventDefault(); applyFormat('inlineCode'); return true; }
+      if (k === 'k') {
+        const sel = getSelectionOffsets();
+        if (sel.start !== sel.end) {
+          e.preventDefault();
+          applyFormat('link');
+          return true;
+        }
+        return false;
+      }
+      if (k === 'f') { e.preventDefault(); openFind(false); return true; }
+      if (k === 'h') { e.preventDefault(); openFind(true); return true; }
+      if (/^[1-6]$/.test(k)) {
+        e.preventDefault();
+        toggleLinePrefix(`${'#'.repeat(Number(k))} `, /^#{1,6}\s+/);
+        return true;
+      }
+      return false;
+    }
+
+    if (hostEl) {
+      hostEl.addEventListener('keydown', (e) => {
+        if (!cmCtrl) return;
+        handleFormatShortcuts(e);
+      });
+    }
+
+    // Fallback textarea event bindings (when CM6 is absent)
+    textarea.addEventListener('input', () => {
+      if (!cmCtrl) notifyChange();
+    });
+    textarea.addEventListener('click', () => {
+      if (!cmCtrl) updateCursorStatus();
+    });
     textarea.addEventListener('keyup', (e) => {
-      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(e.key)) {
+      if (!cmCtrl && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(e.key)) {
         updateCursorStatus();
       }
     });
 
     textarea.addEventListener('keydown', (e) => {
+      if (cmCtrl) return;
       const mod = e.ctrlKey || e.metaKey;
       if (e.key === 'Tab') {
         e.preventDefault();
@@ -530,30 +621,14 @@
       if (e.key === 'Enter' && !mod && !e.altKey) {
         if (handleSmartEnter(e)) return;
       }
-      if (mod && !e.altKey) {
-        const k = e.key.toLowerCase();
-        if (k === 'b') { e.preventDefault(); applyFormat('bold'); return; }
-        if (k === 'i') { e.preventDefault(); applyFormat('italic'); return; }
-        if (k === 'e') { e.preventDefault(); applyFormat('inlineCode'); return; }
-        if (k === 'k' && textarea.selectionStart !== textarea.selectionEnd) {
-          e.preventDefault();
-          applyFormat('link');
-          return;
-        }
-        if (k === 'f') { e.preventDefault(); openFind(false); return; }
-        if (k === 'h') { e.preventDefault(); openFind(true); return; }
-        if (/^[1-6]$/.test(k)) {
-          e.preventDefault();
-          toggleLinePrefix(`${'#'.repeat(Number(k))} `, /^#{1,6}\s+/);
-          return;
-        }
-      }
+      if (handleFormatShortcuts(e)) return;
       if (!mod && !e.altKey) {
         handleAutoPair(e);
       }
     });
 
     textarea.addEventListener('paste', (e) => {
+      if (cmCtrl) return;
       const items = e.clipboardData?.items;
       if (!items || typeof callbacks.onImagePaste !== 'function') return;
       for (const item of items) {
@@ -582,9 +657,34 @@
       scrollToLine,
       openFind,
       closeFind,
+      hasSelection() {
+        const s = getSelectionOffsets();
+        return s.start !== s.end;
+      },
+      isFocused() {
+        const ae = document.activeElement;
+        if (cmCtrl && hostEl) return hostEl.contains(ae);
+        return ae === textarea;
+      },
+      getScrollElement() {
+        return cmCtrl ? cmCtrl.getScrollElement() : textarea;
+      },
+      getLineOffsetTop(lineNum) {
+        if (cmCtrl) return cmCtrl.getLineOffsetTop(lineNum);
+        return null;
+      },
+      setLivePreview(enabled) {
+        livePreviewEnabled = Boolean(enabled);
+        if (cmCtrl) cmCtrl.setLivePreview(livePreviewEnabled);
+      },
+      isLivePreview: () => (cmCtrl ? cmCtrl.isLivePreview() : false),
+      refreshLive() {
+        if (cmCtrl) cmCtrl.refreshLive();
+      },
       setTypewriter(enabled) {
         typewriterEnabled = Boolean(enabled);
         textarea.classList.toggle('is-typewriter', typewriterEnabled);
+        if (hostEl) hostEl.classList.toggle('is-typewriter', typewriterEnabled);
         if (typewriterEnabled) keepCaretCentered();
       },
       isTypewriter: () => typewriterEnabled,
@@ -594,19 +694,13 @@
           options.tabSize = ts;
           textarea.style.tabSize = String(ts);
         }
-        if (next.autoPair !== undefined) {
-          options.autoPair = Boolean(next.autoPair);
-        }
-        if (next.smartEnter !== undefined) {
-          options.smartEnter = Boolean(next.smartEnter);
-        }
+        if (next.autoPair !== undefined) options.autoPair = Boolean(next.autoPair);
+        if (next.smartEnter !== undefined) options.smartEnter = Boolean(next.smartEnter);
+        if (cmCtrl) cmCtrl.setOptions(options);
       },
-      getOptions: () => ({ ...options }),
-      setValue(text) {
-        textarea.value = String(text || '');
-        updateCursorStatus();
-      },
-      getValue: () => textarea.value,
+      getOptions: () => ({ ...options, livePreview: livePreviewEnabled }),
+      setValue,
+      getValue,
     };
   }
 

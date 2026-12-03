@@ -247,6 +247,16 @@ html, body {
   }
 }
 
+#nano-cm6-host .cm-editor {
+  font-size: 13.5px;
+}
+#nano-cm6-host .cm-scroller {
+  line-height: 1.65;
+}
+#nano-cm6-host .cm-content {
+  padding: 12px 14px;
+}
+
 #nano-editor {
   flex: 1 1 auto;
   width: 100%;
