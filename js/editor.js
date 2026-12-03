@@ -1,0 +1,593 @@
+/**
+ * js/editor.js — Typora-grade Markdown editor controller, shortcuts, smart lists, & Find/Replace.
+ */
+(function (global) {
+  'use strict';
+
+  const PAIR_MAP = {
+    '(': ')',
+    '[': ']',
+    '{': '}',
+    '`': '`',
+    '"': '"',
+    "'": "'",
+  };
+
+  function createEditorController(textarea, callbacks = {}) {
+    if (!textarea) throw new Error('Editor textarea element is required');
+
+    let typewriterEnabled = false;
+    let findMatches = [];
+    let currentMatchIdx = -1;
+
+    function notifyChange() {
+      if (typeof callbacks.onInput === 'function') {
+        callbacks.onInput(textarea.value);
+      }
+      updateCursorStatus();
+    }
+
+    function updateCursorStatus() {
+      const info = getCursorInfo();
+      if (typeof callbacks.onCursorChange === 'function') {
+        callbacks.onCursorChange(info);
+      }
+      if (typewriterEnabled) {
+        keepCaretCentered();
+      }
+    }
+
+    function getCursorInfo() {
+      const pos = textarea.selectionStart || 0;
+      const before = textarea.value.slice(0, pos);
+      const lines = before.split('\n');
+      const line = lines.length;
+      const col = lines[lines.length - 1].length + 1;
+      return { line, col, pos };
+    }
+
+    function getTopVisibleLine() {
+      const style = getComputedStyle(textarea);
+      const lineHeight = parseFloat(style.lineHeight) || 24;
+      const padTop = parseFloat(style.paddingTop) || 0;
+      const approxLine = Math.floor(Math.max(0, textarea.scrollTop - padTop) / lineHeight) + 1;
+      return Math.max(1, approxLine);
+    }
+
+    function scrollToLine(lineNum, focus = true) {
+      const lines = textarea.value.split('\n');
+      const clamped = Math.max(1, Math.min(lineNum, lines.length));
+      let offset = 0;
+      for (let i = 0; i < clamped - 1; i++) {
+        offset += lines[i].length + 1;
+      }
+      if (focus) textarea.focus();
+      textarea.setSelectionRange(offset, offset);
+
+      const style = getComputedStyle(textarea);
+      const lineHeight = parseFloat(style.lineHeight) || 24;
+      const padTop = parseFloat(style.paddingTop) || 0;
+      const targetY = Math.max(0, (clamped - 1) * lineHeight + padTop - textarea.clientHeight * 0.25);
+      textarea.scrollTop = targetY;
+      updateCursorStatus();
+    }
+
+    function keepCaretCentered() {
+      const { line } = getCursorInfo();
+      const style = getComputedStyle(textarea);
+      const lineHeight = parseFloat(style.lineHeight) || 24;
+      const padTop = parseFloat(style.paddingTop) || 0;
+      const caretY = (line - 1) * lineHeight + padTop;
+      const desired = caretY - textarea.clientHeight * 0.45;
+      if (Math.abs(textarea.scrollTop - desired) > lineHeight * 1.5) {
+        textarea.scrollTop = Math.max(0, desired);
+      }
+    }
+
+    function insertText(replacement, selStart = null, selEnd = null, newSelOffsetStart = null, newSelOffsetEnd = null) {
+      textarea.focus();
+      const start = selStart !== null ? selStart : textarea.selectionStart;
+      const end = selEnd !== null ? selEnd : textarea.selectionEnd;
+      textarea.setSelectionRange(start, end);
+
+      let inserted = false;
+      try {
+        inserted = document.execCommand('insertText', false, replacement);
+      } catch (_) {
+        inserted = false;
+      }
+      if (!inserted) {
+        textarea.setRangeText(replacement, start, end, 'end');
+      }
+
+      if (newSelOffsetStart !== null) {
+        const s = start + newSelOffsetStart;
+        const e = start + (newSelOffsetEnd !== null ? newSelOffsetEnd : newSelOffsetStart);
+        textarea.setSelectionRange(s, e);
+      }
+      notifyChange();
+    }
+
+    function wrapSelection(prefix, suffix, placeholder = '文本') {
+      const start = textarea.selectionStart;
+      const end = textarea.selectionEnd;
+      const selected = textarea.value.slice(start, end);
+      if (selected) {
+        insertText(`${prefix}${selected}${suffix}`, start, end, prefix.length, prefix.length + selected.length);
+      } else {
+        insertText(`${prefix}${placeholder}${suffix}`, start, end, prefix.length, prefix.length + placeholder.length);
+      }
+    }
+
+    function toggleLinePrefix(prefix, replacePattern = null) {
+      const val = textarea.value;
+      const start = textarea.selectionStart;
+      const end = textarea.selectionEnd;
+      const lineStart = val.lastIndexOf('\n', start - 1) + 1;
+      let lineEnd = val.indexOf('\n', end);
+      if (lineEnd === -1) lineEnd = val.length;
+
+      const block = val.slice(lineStart, lineEnd);
+      const lines = block.split('\n');
+      const allHave = lines.every((l) => l.startsWith(prefix));
+      const updated = lines
+        .map((l) => {
+          if (allHave) return l.slice(prefix.length);
+          const cleaned = replacePattern ? l.replace(replacePattern, '') : l;
+          return `${prefix}${cleaned}`;
+        })
+        .join('\n');
+
+      insertText(updated, lineStart, lineEnd, 0, updated.length);
+    }
+
+    function applyFormat(action) {
+      const start = textarea.selectionStart;
+      const end = textarea.selectionEnd;
+      const sel = textarea.value.slice(start, end);
+
+      switch (action) {
+        case 'bold':
+          wrapSelection('**', '**', '加粗文本');
+          break;
+        case 'italic':
+          wrapSelection('*', '*', '斜体文本');
+          break;
+        case 'strike':
+          wrapSelection('~~', '~~', '删除线');
+          break;
+        case 'inlineCode':
+          wrapSelection('`', '`', 'code');
+          break;
+        case 'codeBlock': {
+          const inner = sel || '// 在此编写代码';
+          const block = `\n\`\`\`javascript\n${inner}\n\`\`\`\n`;
+          insertText(block, start, end, 4, 14);
+          break;
+        }
+        case 'h1':
+          toggleLinePrefix('# ', /^#{1,6}\s+/);
+          break;
+        case 'h2':
+          toggleLinePrefix('## ', /^#{1,6}\s+/);
+          break;
+        case 'h3':
+          toggleLinePrefix('### ', /^#{1,6}\s+/);
+          break;
+        case 'quote':
+          toggleLinePrefix('> ');
+          break;
+        case 'ul':
+          toggleLinePrefix('- ');
+          break;
+        case 'ol': {
+          const val = textarea.value;
+          const lineStart = val.lastIndexOf('\n', start - 1) + 1;
+          let lineEnd = val.indexOf('\n', end);
+          if (lineEnd === -1) lineEnd = val.length;
+          const lines = val.slice(lineStart, lineEnd).split('\n');
+          const updated = lines.map((l, idx) => `${idx + 1}. ${l.replace(/^\d+\.\s+/, '')}`).join('\n');
+          insertText(updated, lineStart, lineEnd, 0, updated.length);
+          break;
+        }
+        case 'task':
+          toggleLinePrefix('- [ ] ');
+          break;
+        case 'link': {
+          if (sel) {
+            insertText(`[${sel}](https://)`, start, end, sel.length + 3, sel.length + 11);
+          } else {
+            insertText('[链接标题](https://)', start, end, 1, 5);
+          }
+          break;
+        }
+        case 'table': {
+          const tpl = '\n| 列1 | 列2 | 列3 |\n| :--- | :--- | :--- |\n| 内容 | 内容 | 内容 |\n';
+          insertText(tpl, start, end, 3, 5);
+          break;
+        }
+        case 'math': {
+          const inner = sel || 'E = mc^2';
+          const tpl = `\n$$\n${inner}\n$$\n`;
+          insertText(tpl, start, end, 4, 4 + inner.length);
+          break;
+        }
+        case 'mermaid': {
+          const tpl = '\n```mermaid\ngraph LR\n  A[开始] --> B[处理]\n  B --> C[完成]\n```\n';
+          insertText(tpl, start, end, 12, tpl.length - 5);
+          break;
+        }
+        case 'hr':
+          insertText('\n---\n', start, end, 5, 5);
+          break;
+        default:
+          break;
+      }
+    }
+
+    function handleTab(shiftKey) {
+      const val = textarea.value;
+      const start = textarea.selectionStart;
+      const end = textarea.selectionEnd;
+
+      if (start === end && !shiftKey) {
+        insertText('  ', start, end, 2, 2);
+        return;
+      }
+
+      const lineStart = val.lastIndexOf('\n', start - 1) + 1;
+      let lineEnd = val.indexOf('\n', end);
+      if (lineEnd === -1) lineEnd = val.length;
+      const lines = val.slice(lineStart, lineEnd).split('\n');
+
+      const transformed = lines.map((line) => {
+        if (shiftKey) {
+          if (line.startsWith('  ')) return line.slice(2);
+          if (line.startsWith('\t')) return line.slice(1);
+          return line.replace(/^ /, '');
+        }
+        return '  ' + line;
+      });
+      const result = transformed.join('\n');
+      insertText(result, lineStart, lineEnd, 0, result.length);
+    }
+
+    function handleSmartEnter(e) {
+      const start = textarea.selectionStart;
+      const end = textarea.selectionEnd;
+      if (start !== end) return false;
+
+      const val = textarea.value;
+      const lineStart = val.lastIndexOf('\n', start - 1) + 1;
+      const currentLine = val.slice(lineStart, start);
+
+      // Task list item: - [ ] or - [x] or * [ ]
+      let m = currentLine.match(/^(\s*)([-*])\s+\[([ xX])\]\s*(.*)$/);
+      if (m) {
+        e.preventDefault();
+        if (!m[4].trim()) {
+          insertText('\n', lineStart, start, 1, 1);
+        } else {
+          insertText(`\n${m[1]}${m[2]} [ ] `, start, start, m[1].length + m[2].length + 6, m[1].length + m[2].length + 6);
+        }
+        return true;
+      }
+
+      // Unordered list item: - or * or +
+      m = currentLine.match(/^(\s*)([-*+])\s+(.*)$/);
+      if (m) {
+        e.preventDefault();
+        if (!m[3].trim()) {
+          insertText('\n', lineStart, start, 1, 1);
+        } else {
+          const cont = `\n${m[1]}${m[2]} `;
+          insertText(cont, start, start, cont.length, cont.length);
+        }
+        return true;
+      }
+
+      // Ordered list item: 1.
+      m = currentLine.match(/^(\s*)(\d+)\.\s+(.*)$/);
+      if (m) {
+        e.preventDefault();
+        if (!m[3].trim()) {
+          insertText('\n', lineStart, start, 1, 1);
+        } else {
+          const nextNum = Number(m[2]) + 1;
+          const cont = `\n${m[1]}${nextNum}. `;
+          insertText(cont, start, start, cont.length, cont.length);
+        }
+        return true;
+      }
+
+      // Blockquote continuation
+      m = currentLine.match(/^(\s*>\s?)(.*)$/);
+      if (m) {
+        e.preventDefault();
+        if (!m[2].trim()) {
+          insertText('\n', lineStart, start, 1, 1);
+        } else {
+          const cont = `\n${m[1]}`;
+          insertText(cont, start, start, cont.length, cont.length);
+        }
+        return true;
+      }
+
+      return false;
+    }
+
+    function handleAutoPair(e) {
+      const close = PAIR_MAP[e.key];
+      if (!close) return false;
+      const start = textarea.selectionStart;
+      const end = textarea.selectionEnd;
+      const val = textarea.value;
+
+      if (start !== end) {
+        e.preventDefault();
+        const sel = val.slice(start, end);
+        insertText(`${e.key}${sel}${close}`, start, end, 1, 1 + sel.length);
+        return true;
+      }
+
+      // Skip over closing char if typing the matching close quote/backtick
+      if (e.key === close && val[start] === close) {
+        e.preventDefault();
+        textarea.setSelectionRange(start + 1, start + 1);
+        return true;
+      }
+
+      const nextChar = val[start] || '';
+      if (!nextChar || /[\s)\]}\n.,;:]/.test(nextChar)) {
+        e.preventDefault();
+        insertText(`${e.key}${close}`, start, end, 1, 1);
+        return true;
+      }
+      return false;
+    }
+
+    // --- Find & Replace ---
+    const findBar = document.getElementById('find-bar');
+    const findInput = document.getElementById('find-input');
+    const replaceInput = document.getElementById('replace-input');
+    const replaceRow = document.getElementById('replace-row');
+    const findCountEl = document.getElementById('find-count');
+    const findCaseBtn = document.getElementById('btn-find-case');
+    const findRegexBtn = document.getElementById('btn-find-regex');
+
+    let findCaseSensitive = false;
+    let findUseRegex = false;
+
+    function buildSearchRegex(query) {
+      if (!query) return null;
+      const flags = findCaseSensitive ? 'g' : 'gi';
+      try {
+        if (findUseRegex) {
+          return new RegExp(query, flags);
+        }
+        const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        return new RegExp(escaped, flags);
+      } catch (_) {
+        return null;
+      }
+    }
+
+    function recomputeMatches(selectFirst = false) {
+      const q = findInput ? findInput.value : '';
+      findMatches = [];
+      currentMatchIdx = -1;
+      const re = buildSearchRegex(q);
+      if (re && q) {
+        let m;
+        while ((m = re.exec(textarea.value)) !== null) {
+          if (m[0].length === 0) {
+            re.lastIndex++;
+            continue;
+          }
+          findMatches.push({ start: m.index, end: m.index + m[0].length });
+          if (findMatches.length >= 2000) break;
+        }
+      }
+      if (selectFirst && findMatches.length > 0) {
+        selectMatch(0);
+      } else {
+        updateFindCounter();
+      }
+    }
+
+    function updateFindCounter() {
+      if (!findCountEl) return;
+      if (findMatches.length === 0) {
+        findCountEl.textContent = findInput && findInput.value ? '0/0' : '0/0';
+      } else {
+        findCountEl.textContent = `${currentMatchIdx + 1}/${findMatches.length}`;
+      }
+    }
+
+    function selectMatch(idx) {
+      if (findMatches.length === 0) {
+        updateFindCounter();
+        return;
+      }
+      currentMatchIdx = ((idx % findMatches.length) + findMatches.length) % findMatches.length;
+      const match = findMatches[currentMatchIdx];
+      textarea.focus();
+      textarea.setSelectionRange(match.start, match.end);
+      const beforeLines = textarea.value.slice(0, match.start).split('\n').length;
+      const lh = parseFloat(getComputedStyle(textarea).lineHeight) || 24;
+      textarea.scrollTop = Math.max(0, (beforeLines - 3) * lh);
+      updateFindCounter();
+      if (findInput && document.activeElement !== textarea) {
+        findInput.focus();
+      }
+    }
+
+    function openFind(withReplace = false) {
+      if (!findBar) return;
+      findBar.hidden = false;
+      if (replaceRow) replaceRow.hidden = !withReplace;
+      const sel = textarea.value.slice(textarea.selectionStart, textarea.selectionEnd);
+      if (sel && !sel.includes('\n') && findInput) {
+        findInput.value = sel;
+      }
+      recomputeMatches(false);
+      if (findInput) {
+        findInput.focus();
+        findInput.select();
+      }
+    }
+
+    function closeFind() {
+      if (findBar) findBar.hidden = true;
+      textarea.focus();
+    }
+
+    function replaceOne() {
+      if (findMatches.length === 0) return;
+      if (currentMatchIdx < 0) {
+        selectMatch(0);
+        return;
+      }
+      const match = findMatches[currentMatchIdx];
+      const rep = replaceInput ? replaceInput.value : '';
+      insertText(rep, match.start, match.end, rep.length, rep.length);
+      recomputeMatches(true);
+    }
+
+    function replaceAll() {
+      const q = findInput ? findInput.value : '';
+      const re = buildSearchRegex(q);
+      if (!re || !q) return;
+      const rep = replaceInput ? replaceInput.value : '';
+      const newVal = textarea.value.replace(re, rep);
+      if (newVal !== textarea.value) {
+        insertText(newVal, 0, textarea.value.length, 0, 0);
+        recomputeMatches(false);
+      }
+    }
+
+    function bindFindBar() {
+      if (!findBar) return;
+      if (findInput) {
+        findInput.addEventListener('input', () => recomputeMatches(false));
+        findInput.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            selectMatch(e.shiftKey ? currentMatchIdx - 1 : currentMatchIdx + 1);
+          } else if (e.key === 'Escape') {
+            closeFind();
+          }
+        });
+      }
+      if (replaceInput) {
+        replaceInput.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') closeFind();
+        });
+      }
+      document.getElementById('btn-find-prev')?.addEventListener('click', () => selectMatch(currentMatchIdx - 1));
+      document.getElementById('btn-find-next')?.addEventListener('click', () => selectMatch(currentMatchIdx + 1));
+      document.getElementById('btn-find-close')?.addEventListener('click', closeFind);
+      document.getElementById('btn-toggle-replace')?.addEventListener('click', () => {
+        if (replaceRow) replaceRow.hidden = !replaceRow.hidden;
+      });
+      document.getElementById('btn-replace-one')?.addEventListener('click', replaceOne);
+      document.getElementById('btn-replace-all')?.addEventListener('click', replaceAll);
+      findCaseBtn?.addEventListener('click', () => {
+        findCaseSensitive = !findCaseSensitive;
+        findCaseBtn.classList.toggle('is-active', findCaseSensitive);
+        recomputeMatches(false);
+      });
+      findRegexBtn?.addEventListener('click', () => {
+        findUseRegex = !findUseRegex;
+        findRegexBtn.classList.toggle('is-active', findUseRegex);
+        recomputeMatches(false);
+      });
+    }
+
+    // Event bindings on textarea
+    textarea.addEventListener('input', notifyChange);
+    textarea.addEventListener('click', updateCursorStatus);
+    textarea.addEventListener('keyup', (e) => {
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(e.key)) {
+        updateCursorStatus();
+      }
+    });
+
+    textarea.addEventListener('keydown', (e) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        handleTab(e.shiftKey);
+        return;
+      }
+      if (e.key === 'Enter' && !mod && !e.altKey) {
+        if (handleSmartEnter(e)) return;
+      }
+      if (mod && !e.altKey) {
+        const k = e.key.toLowerCase();
+        if (k === 'b') { e.preventDefault(); applyFormat('bold'); return; }
+        if (k === 'i') { e.preventDefault(); applyFormat('italic'); return; }
+        if (k === 'e') { e.preventDefault(); applyFormat('inlineCode'); return; }
+        if (k === 'k' && textarea.selectionStart !== textarea.selectionEnd) {
+          e.preventDefault();
+          applyFormat('link');
+          return;
+        }
+        if (k === 'f') { e.preventDefault(); openFind(false); return; }
+        if (k === 'h') { e.preventDefault(); openFind(true); return; }
+        if (/^[1-6]$/.test(k)) {
+          e.preventDefault();
+          toggleLinePrefix(`${'#'.repeat(Number(k))} `, /^#{1,6}\s+/);
+          return;
+        }
+      }
+      if (!mod && !e.altKey) {
+        handleAutoPair(e);
+      }
+    });
+
+    textarea.addEventListener('paste', (e) => {
+      const items = e.clipboardData?.items;
+      if (!items || typeof callbacks.onImagePaste !== 'function') return;
+      for (const item of items) {
+        if (item.type && item.type.startsWith('image/')) {
+          const file = item.getAsFile();
+          if (file) {
+            e.preventDefault();
+            callbacks.onImagePaste(file);
+            return;
+          }
+        }
+      }
+    });
+
+    document.querySelectorAll('[data-format]').forEach((btn) => {
+      btn.addEventListener('click', () => applyFormat(btn.dataset.format));
+    });
+
+    bindFindBar();
+
+    return {
+      insertText,
+      applyFormat,
+      getCursorInfo,
+      getTopVisibleLine,
+      scrollToLine,
+      openFind,
+      closeFind,
+      setTypewriter(enabled) {
+        typewriterEnabled = Boolean(enabled);
+        textarea.classList.toggle('is-typewriter', typewriterEnabled);
+        if (typewriterEnabled) keepCaretCentered();
+      },
+      isTypewriter: () => typewriterEnabled,
+      setValue(text) {
+        textarea.value = String(text || '');
+        updateCursorStatus();
+      },
+      getValue: () => textarea.value,
+    };
+  }
+
+  global.MdEditor = { createEditorController };
+})(typeof window !== 'undefined' ? window : globalThis);

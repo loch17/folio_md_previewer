@@ -1,0 +1,302 @@
+/**
+ * styles/markdown.css — Typora-inspired editorial Markdown typography inside #preview.
+ */
+
+.markdown-body {
+  font-family: var(--md-font-family);
+  font-size: var(--md-font-size);
+  line-height: var(--md-line-height);
+  color: var(--panel-fg);
+  word-wrap: break-word;
+}
+
+.markdown-body > *:first-child {
+  margin-top: 0;
+}
+
+.markdown-body h1,
+.markdown-body h2,
+.markdown-body h3,
+.markdown-body h4,
+.markdown-body h5,
+.markdown-body h6 {
+  margin: 1.4em 0 0.6em;
+  font-weight: 700;
+  line-height: 1.3;
+  scroll-margin-top: 16px;
+}
+
+.markdown-body h1 {
+  font-size: 1.9em;
+  color: var(--panel-accent);
+  border-bottom: 1px solid var(--panel-border);
+  padding-bottom: 0.3em;
+}
+
+.markdown-body h2 {
+  font-size: 1.45em;
+  color: var(--panel-fg);
+  border-bottom: 1px solid var(--panel-border);
+  padding-bottom: 0.25em;
+}
+
+.markdown-body h3 { font-size: 1.2em; color: var(--panel-fg); }
+.markdown-body h4 { font-size: 1.05em; color: var(--panel-fg); }
+.markdown-body h5,
+.markdown-body h6 { font-size: 0.95em; color: var(--panel-muted); }
+
+.markdown-body p {
+  margin: 0 0 1em;
+}
+
+.markdown-body a {
+  color: var(--panel-link, var(--panel-accent));
+  text-decoration: none;
+  border-bottom: 1px solid transparent;
+}
+.markdown-body a:hover {
+  text-decoration: underline;
+}
+
+.markdown-body strong {
+  font-weight: 700;
+}
+
+.markdown-body ul,
+.markdown-body ol {
+  margin: 0 0 1em;
+  padding-left: 1.75em;
+}
+.markdown-body li {
+  margin: 0.3em 0;
+}
+
+.markdown-body li:has(> .md-task-checkbox) {
+  list-style: none;
+  margin-left: -1.35em;
+}
+
+.md-task-checkbox {
+  width: 15px;
+  height: 15px;
+  margin: 0 6px 0 0;
+  vertical-align: -2px;
+  accent-color: var(--panel-accent);
+  cursor: pointer;
+}
+
+.markdown-body hr {
+  border: none;
+  border-top: 1px solid var(--panel-border);
+  margin: 1.8em 0;
+}
+
+.markdown-body blockquote {
+  margin: 1em 0;
+  padding: 10px 16px;
+  border-left: 4px solid var(--panel-accent);
+  background: var(--panel-code-bg);
+  color: var(--panel-muted);
+  border-radius: 0 6px 6px 0;
+}
+.markdown-body blockquote > *:last-child {
+  margin-bottom: 0;
+}
+
+/* GitHub Alerts */
+.md-alert {
+  margin: 1em 0;
+  padding: 12px 16px;
+  border-radius: 8px;
+  border-left: 4px solid var(--panel-accent);
+  background: var(--panel-code-bg);
+}
+.md-alert-title {
+  font-size: 0.85em;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 6px;
+}
+.md-alert-body > *:last-child {
+  margin-bottom: 0;
+}
+.md-alert-note {
+  background: var(--alert-note-bg);
+  border-left-color: var(--alert-note-fg);
+}
+.md-alert-note .md-alert-title { color: var(--alert-note-fg); }
+
+.md-alert-tip {
+  background: var(--alert-tip-bg);
+  border-left-color: var(--alert-tip-fg);
+}
+.md-alert-tip .md-alert-title { color: var(--alert-tip-fg); }
+
+.md-alert-important {
+  background: var(--alert-note-bg);
+  border-left-color: var(--panel-accent);
+}
+.md-alert-important .md-alert-title { color: var(--panel-accent); }
+
+.md-alert-warning {
+  background: var(--alert-warn-bg);
+  border-left-color: var(--alert-warn-fg);
+}
+.md-alert-warning .md-alert-title { color: var(--alert-warn-fg); }
+
+.md-alert-caution {
+  background: var(--alert-danger-bg);
+  border-left-color: var(--alert-danger-fg);
+}
+.md-alert-caution .md-alert-title { color: var(--alert-danger-fg); }
+
+/* Frontmatter Pill Card */
+.md-frontmatter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 10px 14px;
+  margin-bottom: 1.4em;
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  background: var(--panel-code-bg);
+  font-size: 0.82em;
+}
+.fm-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.fm-key {
+  font-weight: 700;
+  color: var(--panel-accent);
+}
+.fm-val {
+  color: var(--panel-muted);
+}
+
+/* Inline Code & Highlighted Code Blocks */
+.markdown-body :not(pre) > code {
+  font-family: var(--md-mono-family);
+  font-size: 0.88em;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: var(--panel-code-bg);
+  color: var(--panel-accent);
+}
+
+.code-block {
+  margin: 1.1em 0;
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  background: var(--panel-code-bg);
+  overflow: hidden;
+}
+.code-block-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--panel-border);
+  font-size: 11px;
+  color: var(--panel-muted);
+}
+.code-lang {
+  font-family: var(--md-mono-family);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.btn-copy-code {
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--panel-border);
+  background: transparent;
+  color: var(--panel-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+.btn-copy-code:hover {
+  color: var(--panel-fg);
+  border-color: var(--panel-accent);
+}
+
+.code-block pre {
+  margin: 0;
+  padding: 14px 16px;
+  overflow-x: auto;
+  font-family: var(--md-mono-family);
+  font-size: 0.88em;
+  line-height: 1.55;
+}
+.code-block pre code {
+  padding: 0;
+  background: transparent;
+}
+
+/* Tables */
+.markdown-body table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1.1em 0;
+  font-size: 0.94em;
+}
+.markdown-body th,
+.markdown-body td {
+  border: 1px solid var(--panel-border);
+  padding: 8px 12px;
+  text-align: left;
+}
+.markdown-body th {
+  background: var(--panel-code-bg);
+  color: var(--panel-accent);
+  font-weight: 600;
+}
+.markdown-body tbody tr:nth-child(even) {
+  background: var(--panel-surface-raised, var(--panel-code-bg));
+}
+
+/* KaTeX Math & Mermaid Diagrams */
+.math-block {
+  margin: 1.1em 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  text-align: center;
+}
+.math-inline {
+  padding: 0 2px;
+}
+
+.mermaid-block {
+  margin: 1.2em 0;
+  padding: 14px;
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  background: var(--panel-code-bg);
+  overflow-x: auto;
+  text-align: center;
+}
+.mermaid-block svg {
+  max-width: 100%;
+  height: auto;
+}
+.mermaid-loading {
+  font-size: 12px;
+  color: var(--panel-muted);
+}
+.mermaid-error {
+  margin: 0;
+  text-align: left;
+  font-size: 12px;
+  color: var(--alert-danger-fg);
+}
+
+/* Images */
+.md-image {
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+  border: 1px solid var(--panel-border);
+  cursor: zoom-in;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+}

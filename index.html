@@ -1,198 +1,336 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Markdown 离线预览器</title>
-    <!-- 引入样式表 -->
-    <link rel="stylesheet" href="style.css">
-    <!-- 
-      FIX: Removed external CDN link to ensure offline build compatibility.
-      Icons are replaced with inline SVGs below for immediate functionality without external font files.
-    -->
-    
-    <!-- 引入必要的脚本库 -->
-    <script src="vendor/marked.min.js"></script>
-    <script src="parser.js"></script>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Markdown Work — Typora 级本地写作与预览工作台</title>
+  <link rel="stylesheet" href="vendor/katex/katex.min.css">
+  <link rel="stylesheet" href="styles/themes.css">
+  <link rel="stylesheet" href="styles/main.css">
+  <link rel="stylesheet" href="styles/markdown.css">
 </head>
-<body data-global-theme="light">
-
-    <!-- 拖拽提示遮罩 -->
-    <div id="drop-overlay" hidden>
-        <div class="drop-text">
-            <!-- SVG Icon: Cloud Upload -->
-            <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" class="ri-cloud-upload-line">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                <polyline points="17 8 12 3 7 8"></polyline>
-                <line x1="12" y1="3" x2="12" y2="15"></line>
-            </svg>
-            <p>松开以打开 Markdown 文件</p>
+<body data-global-theme="claude-light">
+  <div class="workbench">
+    <!-- Top Workbench Toolbar -->
+    <header id="toolbar" data-panel-theme="inherit">
+      <div class="toolbar-left">
+        <button id="btn-toggle-sidebar" class="tb-btn" type="button" title="折叠/展开侧边栏 (Ctrl+\)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+        </button>
+        <div class="doc-title-wrap">
+          <span class="brand-mark">Markdown Work</span>
+          <span class="doc-sep">/</span>
+          <span id="doc-title">未命名文档.md</span>
+          <span id="doc-dirty-dot" hidden title="未保存修改">●</span>
         </div>
+        <span id="server-mode-badge" class="mode-badge">离线模式</span>
+      </div>
+
+      <div class="toolbar-center">
+        <div class="segmented" role="group" aria-label="视图模式">
+          <button type="button" class="tb-btn is-active" data-view-mode="split" title="双栏对比">双栏</button>
+          <button type="button" class="tb-btn" data-view-mode="preview" title="Typora 阅读模式">阅读</button>
+          <button type="button" class="tb-btn" data-view-mode="editor" title="纯源码编辑">源码</button>
+        </div>
+        <button id="btn-sync-scroll" class="tb-btn" type="button" title="行级双向同步滚动">同步</button>
+        <button id="btn-typewriter" class="tb-btn" type="button" title="打字机居中模式">打字机</button>
+        <button id="btn-focus-mode" class="tb-btn" type="button" title="专注模式">专注</button>
+        <button id="btn-command-palette" class="tb-btn" type="button" title="命令面板 (Ctrl+P)">命令 ⌘P</button>
+      </div>
+
+      <div class="toolbar-right">
+        <button id="btn-save" class="tb-btn" type="button" title="保存 (Ctrl+S)">保存</button>
+        <button id="btn-autosave" class="tb-btn" type="button" title="自动保存开关">自动</button>
+        <button id="btn-open-file" class="tb-btn" type="button" title="打开本地文件">打开</button>
+        <input id="file-input" type="file" accept=".md,.markdown,.mdx,.txt" hidden>
+        <button id="btn-sample" class="tb-btn" type="button" title="载入功能示例文档">示例</button>
+
+        <select id="select-global-theme" class="tb-select" title="全局主题">
+          <option value="claude-light">Claude Light</option>
+          <option value="claude-dark">Claude Dark Dimmed</option>
+          <option value="light">经典浅色</option>
+          <option value="dark">夜间暗夜</option>
+          <option value="sepia">护眼暖纸</option>
+          <option value="forest">极客墨绿</option>
+          <option value="ocean">深海蓝调</option>
+        </select>
+
+        <button id="btn-theme-studio" class="tb-btn" type="button" title="分板块配色与排版工作室">配色</button>
+        <button id="btn-export-html" class="tb-btn" type="button" title="导出独立 HTML">HTML</button>
+        <button id="btn-export-md" class="tb-btn" type="button" title="下载 .md 源文件">MD</button>
+        <button id="btn-print-pdf" class="tb-btn" type="button" title="打印 / 导出 PDF">PDF</button>
+      </div>
+    </header>
+
+    <!-- Main Workspace Body -->
+    <div class="workspace-body view-split">
+      <!-- Left Sidebar -->
+      <aside id="sidebar" data-panel-theme="inherit">
+        <div class="sidebar-tabs">
+          <button type="button" class="sidebar-tab-btn is-active" data-sidebar-tab="files">文件</button>
+          <button type="button" class="sidebar-tab-btn" data-sidebar-tab="outline">大纲</button>
+          <button type="button" class="sidebar-tab-btn" data-sidebar-tab="search">搜索</button>
+        </div>
+
+        <!-- Tab 1: Workspace File Tree -->
+        <div id="tab-pane-files" class="tab-pane">
+          <div class="sidebar-toolbar">
+            <input id="workspace-path-input" type="text" placeholder="工作区绝对路径...">
+            <button id="btn-switch-workspace" class="mini-btn" type="button">切换</button>
+          </div>
+          <div class="sidebar-toolbar">
+            <button id="btn-new-file" class="mini-btn" type="button">+ 文件</button>
+            <button id="btn-new-folder" class="mini-btn" type="button">+ 文件夹</button>
+            <button id="btn-refresh-tree" class="mini-btn" type="button">刷新</button>
+          </div>
+          <div id="file-tree" class="sidebar-scroll"></div>
+        </div>
+
+        <!-- Tab 2: Document Outline -->
+        <div id="tab-pane-outline" class="tab-pane" hidden>
+          <nav class="sidebar-scroll">
+            <ul id="toc-list"></ul>
+          </nav>
+        </div>
+
+        <!-- Tab 3: Workspace Full-Text Search -->
+        <div id="tab-pane-search" class="tab-pane" hidden>
+          <div class="sidebar-toolbar">
+            <input id="search-input" type="search" placeholder="全文检索工作区 Markdown...">
+          </div>
+          <div id="search-results" class="sidebar-scroll">
+            <div class="toc-empty">输入关键词检索所有文档</div>
+          </div>
+        </div>
+      </aside>
+
+      <div id="resizer-sidebar" class="resizer-v" title="拖动调整侧边栏宽度"></div>
+
+      <!-- Editor + Preview Container -->
+      <div class="editor-preview-container">
+        <section id="editor-panel" data-panel-theme="inherit">
+          <div class="format-bar" aria-label="Markdown 快捷格式">
+            <button type="button" class="fmt-btn" data-format="bold" title="加粗 (Ctrl+B)">B</button>
+            <button type="button" class="fmt-btn" data-format="italic" title="斜体 (Ctrl+I)"><em>I</em></button>
+            <button type="button" class="fmt-btn" data-format="strike" title="删除线"><s>S</s></button>
+            <span class="fmt-sep"></span>
+            <button type="button" class="fmt-btn" data-format="h1" title="一级标题 (Ctrl+1)">H1</button>
+            <button type="button" class="fmt-btn" data-format="h2" title="二级标题 (Ctrl+2)">H2</button>
+            <button type="button" class="fmt-btn" data-format="h3" title="三级标题 (Ctrl+3)">H3</button>
+            <span class="fmt-sep"></span>
+            <button type="button" class="fmt-btn" data-format="quote" title="引用块">”</button>
+            <button type="button" class="fmt-btn" data-format="inlineCode" title="行内代码 (Ctrl+E)">`c`</button>
+            <button type="button" class="fmt-btn" data-format="codeBlock" title="代码块">```</button>
+            <span class="fmt-sep"></span>
+            <button type="button" class="fmt-btn" data-format="ul" title="无序列表">• 列表</button>
+            <button type="button" class="fmt-btn" data-format="ol" title="有序列表">1. 列表</button>
+            <button type="button" class="fmt-btn" data-format="task" title="任务清单">[ ] 任务</button>
+            <span class="fmt-sep"></span>
+            <button type="button" class="fmt-btn" data-format="link" title="插入链接 (Ctrl+K)">链接</button>
+            <button type="button" class="fmt-btn" data-format="table" title="插入表格">表格</button>
+            <button type="button" class="fmt-btn" data-format="math" title="插入 LaTeX 公式">公式</button>
+            <button type="button" class="fmt-btn" data-format="mermaid" title="插入 Mermaid 图表">图表</button>
+            <button type="button" class="fmt-btn" data-format="hr" title="分割线">—</button>
+          </div>
+
+          <!-- Floating Find & Replace Bar -->
+          <div id="find-bar" hidden>
+            <div class="find-row">
+              <input id="find-input" type="text" placeholder="查找 (Ctrl+F)...">
+              <button id="btn-find-case" class="mini-btn" type="button" title="区分大小写">Aa</button>
+              <button id="btn-find-regex" class="mini-btn" type="button" title="正则表达式">.*</button>
+              <span id="find-count" class="find-count">0/0</span>
+              <button id="btn-find-prev" class="mini-btn" type="button" title="上一个">↑</button>
+              <button id="btn-find-next" class="mini-btn" type="button" title="下一个">↓</button>
+              <button id="btn-toggle-replace" class="mini-btn" type="button" title="展开/收起替换">⇄</button>
+              <button id="btn-find-close" class="mini-btn" type="button" title="关闭">✕</button>
+            </div>
+            <div id="replace-row" class="find-row" hidden>
+              <input id="replace-input" type="text" placeholder="替换为...">
+              <button id="btn-replace-one" class="mini-btn" type="button">替换</button>
+              <button id="btn-replace-all" class="mini-btn" type="button">全部替换</button>
+            </div>
+          </div>
+
+          <textarea id="editor" spellcheck="false" placeholder="在这里输入、拖入文件或粘贴图片 (Ctrl+V)..."></textarea>
+        </section>
+
+        <div id="resizer-split" class="resizer-v" title="拖动调整编辑与预览分栏比例"></div>
+
+        <section id="preview-panel" data-panel-theme="inherit">
+          <div id="disk-change-banner" hidden>
+            <span id="disk-change-msg">磁盘文件已在外部被修改</span>
+            <div class="banner-actions">
+              <button id="btn-disk-reload" class="mini-btn" type="button">重新载入</button>
+              <button id="btn-disk-overwrite" class="mini-btn" type="button">覆盖保存</button>
+              <button id="btn-disk-dismiss" class="mini-btn" type="button">忽略</button>
+            </div>
+          </div>
+          <article id="preview" class="markdown-body"></article>
+        </section>
+      </div>
     </div>
 
-    <!-- 主题配色抽屉 -->
-    <aside id="theme-drawer" hidden>
-        <div class="drawer-header">
-            <h3>面板配色设置</h3>
-            <div class="drawer-actions">
-                <!-- SVG Icon: Close -->
-                <button id="btn-close-theme" type="button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
-                <!-- SVG Icon: Refresh -->
-                <button id="btn-reset-themes" type="button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6"></path><path d="M1 20v-6h6"></path><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 16"></path></svg> 重置所有</button>
-            </div>
+    <!-- Bottom Status Bar -->
+    <footer id="statusbar" data-panel-theme="inherit">
+      <div class="status-left">
+        <span id="word-count">0 词 · 0 字 · 0 行</span>
+      </div>
+      <div class="status-right">
+        <span id="cursor-pos">Ln 1, Col 1</span>
+        <span>UTF-8 · Markdown (GFM + KaTeX + Mermaid)</span>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Theme & Typography Studio Drawer -->
+  <aside id="theme-drawer" hidden>
+    <div class="drawer-header">
+      <h3>板块配色与排版工作室</h3>
+      <div class="drawer-actions">
+        <button id="btn-reset-themes" class="mini-btn" type="button">重置全部</button>
+        <button id="btn-close-theme" class="mini-btn" type="button">关闭</button>
+      </div>
+    </div>
+    <div class="drawer-content">
+      <div class="drawer-section-title">分板块独立配色</div>
+
+      <div class="panel-control-group">
+        <label>顶部工具栏 (Toolbar)</label>
+        <div class="panel-control-row">
+          <select data-theme-select="toolbar">
+            <option value="inherit">跟随全局</option>
+            <option value="claude-light">Claude Light</option>
+            <option value="claude-dark">Claude Dark Dimmed</option>
+            <option value="light">经典浅色</option>
+            <option value="dark">夜间暗夜</option>
+            <option value="sepia">护眼暖纸</option>
+            <option value="forest">极客墨绿</option>
+            <option value="ocean">深海蓝调</option>
+          </select>
+          <input type="color" data-color-bg="toolbar" title="自定义背景色">
+          <input type="color" data-color-fg="toolbar" title="自定义文字色">
+          <button type="button" class="mini-btn" data-color-clear="toolbar">清除</button>
         </div>
-        <div class="drawer-content">
-            <!-- 循环渲染 4 个板块的控制组 -->
-            <div class="panel-control-group" data-panel-id="toolbar">
-                <label><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path d="M11 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg> 工具栏</label>
-                <select data-theme-select="toolbar">
-                    <option value="inherit">跟随全局</option>
-                    <option value="light">经典浅色</option>
-                    <option value="dark">夜间暗夜</option>
-                    <option value="sepia">护眼暖纸</option>
-                    <option value="forest">极客墨绿</option>
-                    <option value="ocean">深海蓝调</option>
-                    <option value="claude-light">Claude 浅色 (Claude Light)</option>
-                    <option value="claude-dark">Claude 暗夜 (Claude Dark)</option>
-                </select>
-                <input type="color" data-color-bg="toolbar" title="背景色">
-                <input type="color" data-color-fg="toolbar" title="前景色">
-                <button type="button" data-color-clear="toolbar">恢复预设</button>
-            </div>
+      </div>
 
-            <div class="panel-control-group" data-panel-id="toc">
-                <label><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor"><polyline points="7 13 12 18 17 13"></polyline><line x1="12" y1="9" x2="12" y2="21"></line></svg> 大纲侧边栏</label>
-                <select data-theme-select="toc">
-                    <option value="inherit">跟随全局</option>
-                    <option value="light">经典浅色</option>
-                    <option value="dark">夜间暗夜</option>
-                    <option value="sepia">护眼暖纸</option>
-                    <option value="forest">极客墨绿</option>
-                    <option value="ocean">深海蓝调</option>
-                    <option value="claude-light">Claude 浅色 (Claude Light)</option>
-                    <option value="claude-dark">Claude 暗夜 (Claude Dark)</option>
-                </select>
-                <input type="color" data-color-bg="toc" title="背景色">
-                <input type="color" data-color-fg="toc" title="前景色">
-                <button type="button" data-color-clear="toc">恢复预设</button>
-            </div>
-
-            <div class="panel-control-group" data-panel-id="editor">
-                <label><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path d="M16 4H20V8"></path><rect x="4" y="4" width="16" height="16" rx="2" ry="2"></rect><line x1="9" y1="9" x2="9.01" y2="9"></line><line x1="15" y1="9" x2="15.01" y2="9"></line></svg> 编辑器</label>
-                <select data-theme-select="editor">
-                    <option value="inherit">跟随全局</option>
-                    <option value="light">经典浅色</option>
-                    <option value="dark">夜间暗夜</option>
-                    <option value="sepia">护眼暖纸</option>
-                    <option value="forest">极客墨绿</option>
-                    <option value="ocean">深海蓝调</option>
-                    <option value="claude-light">Claude 浅色 (Claude Light)</option>
-                    <option value="claude-dark">Claude 暗夜 (Claude Dark)</option>
-                </select>
-                <input type="color" data-color-bg="editor" title="背景色">
-                <input type="color" data-color-fg="editor" title="前景色">
-                <button type="button" data-color-clear="editor">恢复预设</button>
-            </div>
-
-            <div class="panel-control-group" data-panel-id="preview">
-                <label><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg> 预览区</label>
-                <select data-theme-select="preview">
-                    <option value="inherit">跟随全局</option>
-                    <option value="light">经典浅色</option>
-                    <option value="dark">夜间暗夜</option>
-                    <option value="sepia">护眼暖纸</option>
-                    <option value="forest">极客墨绿</option>
-                    <option value="ocean">深海蓝调</option>
-                    <option value="claude-light">Claude 浅色 (Claude Light)</option>
-                    <option value="claude-dark">Claude 暗夜 (Claude Dark)</option>
-                </select>
-                <input type="color" data-color-bg="preview" title="背景色">
-                <input type="color" data-color-fg="preview" title="前景色">
-                <button type="button" data-color-clear="preview">恢复预设</button>
-            </div>
+      <div class="panel-control-group">
+        <label>左侧边栏 (Files & Outline)</label>
+        <div class="panel-control-row">
+          <select data-theme-select="toc">
+            <option value="inherit">跟随全局</option>
+            <option value="claude-light">Claude Light</option>
+            <option value="claude-dark">Claude Dark Dimmed</option>
+            <option value="light">经典浅色</option>
+            <option value="dark">夜间暗夜</option>
+            <option value="sepia">护眼暖纸</option>
+            <option value="forest">极客墨绿</option>
+            <option value="ocean">深海蓝调</option>
+          </select>
+          <input type="color" data-color-bg="toc" title="自定义背景色">
+          <input type="color" data-color-fg="toc" title="自定义文字色">
+          <button type="button" class="mini-btn" data-color-clear="toc">清除</button>
         </div>
-    </aside>
+      </div>
 
-    <!-- 主工作区 -->
-    <main class="workspace-grid">
-        
-        <!-- 1. 顶部工具栏 -->
-        <header id="toolbar" data-panel-theme="inherit">
-            <div class="toolbar-left">
-                <h1 class="app-title">Markdown Work</h1>
-                <span id="word-count" class="badge">0 words / 0 lines</span>
-            </div>
-            <div class="toolbar-right">
-                <!-- 打开文件 -->
-                <button id="btn-open-file" type="button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg> 打开</button>
-                <input id="file-input" type="file" accept=".md,.markdown,.txt" hidden>
-                
-                <!-- 示例 -->
-                <button id="btn-sample" type="button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="9" y1="15" x2="15" y2="15"></line></svg> 加载示例</button>
-                
-                <!-- 大纲折叠 -->
-                <button id="btn-toggle-toc" type="button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none" viewBox="0 0 24 24" stroke="currentColor"><polyline points="9 18 15 12 9 6"></polyline><path d="M19 8v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg></button>
-                
-                <!-- 同步滚动 -->
-                <button id="btn-sync-scroll" type="button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none" viewBox="0 0 24 24" stroke="currentColor"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg></button>
+      <div class="panel-control-group">
+        <label>源码编辑区 (Editor)</label>
+        <div class="panel-control-row">
+          <select data-theme-select="editor">
+            <option value="inherit">跟随全局</option>
+            <option value="claude-light">Claude Light</option>
+            <option value="claude-dark">Claude Dark Dimmed</option>
+            <option value="light">经典浅色</option>
+            <option value="dark">夜间暗夜</option>
+            <option value="sepia">护眼暖纸</option>
+            <option value="forest">极客墨绿</option>
+            <option value="ocean">深海蓝调</option>
+          </select>
+          <input type="color" data-color-bg="editor" title="自定义背景色">
+          <input type="color" data-color-fg="editor" title="自定义文字色">
+          <button type="button" class="mini-btn" data-color-clear="editor">清除</button>
+        </div>
+      </div>
 
-                <!-- 全局主题下拉 -->
-                <div class="theme-selector">
-                    <label for="select-global-theme" class="sr-only">全局主题</label>
-                    <select id="select-global-theme">
-                        <option value="light">浅色 (Light)</option>
-                        <option value="dark">深色 (Dark)</option>
-                        <option value="sepia">护眼 (Sepia)</option>
-                        <option value="forest">极客绿 (Forest)</option>
-                        <option value="claude-light">Claude 浅色 (Claude Light)</option>
-                        <option value="claude-dark">Claude 暗夜 (Claude Dark)</option>
-                    </select>
-                </div>
+      <div class="panel-control-group">
+        <label>渲染预览区 (Preview)</label>
+        <div class="panel-control-row">
+          <select data-theme-select="preview">
+            <option value="inherit">跟随全局</option>
+            <option value="claude-light">Claude Light</option>
+            <option value="claude-dark">Claude Dark Dimmed</option>
+            <option value="light">经典浅色</option>
+            <option value="dark">夜间暗夜</option>
+            <option value="sepia">护眼暖纸</option>
+            <option value="forest">极客墨绿</option>
+            <option value="ocean">深海蓝调</option>
+          </select>
+          <input type="color" data-color-bg="preview" title="自定义背景色">
+          <input type="color" data-color-fg="preview" title="自定义文字色">
+          <button type="button" class="mini-btn" data-color-clear="preview">清除</button>
+        </div>
+      </div>
 
-                <!-- 打开配色面板 -->
-                <button id="btn-theme-studio" type="button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"></path></svg> 配色</button>
+      <div class="drawer-section-title">阅读排版设置</div>
+      <div class="typo-group">
+        <div class="typo-row">
+          <span>字体风格</span>
+          <select id="typo-font">
+            <option value="sans">现代无衬线 (Sans)</option>
+            <option value="serif">书卷衬线 (Serif)</option>
+            <option value="mono">等宽极客 (Mono)</option>
+          </select>
+        </div>
+        <div class="typo-row">
+          <span>字号</span>
+          <input id="typo-size" type="range" min="13" max="22" step="1" value="16">
+          <span id="typo-size-val">16px</span>
+        </div>
+        <div class="typo-row">
+          <span>行高</span>
+          <input id="typo-lineheight" type="range" min="1.4" max="2.1" step="0.05" value="1.75">
+          <span id="typo-lineheight-val">1.75</span>
+        </div>
+        <div class="typo-row">
+          <span>阅读宽度</span>
+          <input id="typo-width" type="range" min="640" max="1120" step="20" value="820">
+          <span id="typo-width-val">820px</span>
+        </div>
+      </div>
+    </div>
+  </aside>
 
-                <!-- 导出 HTML -->
-                <button id="btn-export-html" type="button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="9" y1="15" x2="15" y2="15"></line></svg> 导出 HTML</button>
-            </div>
-        </header>
+  <!-- Command Palette Modal -->
+  <div id="command-palette" class="modal-backdrop" hidden>
+    <div class="modal-card">
+      <input id="palette-input" type="text" placeholder="输入文件名或命令关键词 (视图 / 主题 / 导出)...">
+      <ul id="palette-list"></ul>
+    </div>
+  </div>
 
-        <!-- 2. 主内容区 (包含侧边栏、编辑器、预览) -->
-        <section class="main-content">
-            
-            <!-- 侧边栏：大纲 -->
-            <aside id="toc-panel" data-panel-theme="inherit">
-                <div class="panel-header">
-                    <h2>目录</h2>
-                    <button id="btn-toggle-toc-btn" type="button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none" viewBox="0 0 24 24" stroke="currentColor"><polyline points="17 18 12 13 7 18"></polyline><polyline points="7 18 12 13 17 18"></polyline><path d="M9 21v-2"></path></svg> 折叠</button>
-                </div>
-                <div class="panel-content">
-                    <!-- FIX: Added missing ID 'toc-list' -->
-                    <ul id="toc-list" class="markdown-toc-list">
-                        <li><a href="#intro">简介</a></li>
-                        <li><a href="#features">特性</a></li>
-                        <li><a href="#usage">使用指南</a></li>
-                    </ul>
-                </div>
-            </aside>
+  <!-- Image Lightbox -->
+  <div id="image-lightbox" class="modal-backdrop" hidden>
+    <img id="lightbox-img" src="" alt="预览大图">
+  </div>
 
-            <!-- 主工作区网格 -->
-            <div class="grid-layout">
-                
-                <!-- 3. 编辑器面板 (ID: editor-panel, ID: editor) -->
-                <div id="editor-panel" class="editor-wrapper">
-                    <textarea id="editor" spellcheck="false" placeholder="在此输入 Markdown..."></textarea>
-                </div>
+  <!-- Drag & Drop Overlay -->
+  <div id="drop-overlay" hidden>
+    <div class="drop-box">松开鼠标打开 Markdown 文件或插入图片</div>
+  </div>
 
-                <!-- 4. 预览面板 (ID: preview-panel, ID: preview) -->
-                <div id="preview-panel" class="preview-wrapper">
-                    <div id="preview" class="markdown-preview-content"></div>
-                </div>
-            </div>
-        </section>
-    </main>
+  <!-- Toast Container -->
+  <div id="toast-container"></div>
 
-    <!-- 引入主应用逻辑脚本 -->
-    <script src="app.js"></script>
+  <!-- Offline Vendor Libraries & App Modules -->
+  <script src="vendor/marked.min.js"></script>
+  <script src="vendor/purify.min.js"></script>
+  <script src="vendor/highlight.min.js"></script>
+  <script src="vendor/katex/katex.min.js"></script>
+  <script src="vendor/mermaid.min.js"></script>
+  <script src="js/parser.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/themes.js"></script>
+  <script src="js/editor.js"></script>
+  <script src="js/app.js"></script>
 </body>
 </html>

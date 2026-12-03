@@ -1,0 +1,320 @@
+/**
+ * styles/themes.css — Global & per-module independent themes + Claude syntax tokens.
+ */
+
+:root {
+  --md-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --md-mono-family: "JetBrains Mono", "Cascadia Code", Consolas, Menlo, monospace;
+  --md-font-size: 16px;
+  --md-line-height: 1.75;
+  --reading-width: 820px;
+  --sidebar-width: 255px;
+  --split-ratio: 50%;
+}
+
+/* 1. Claude Light (Official tokens.json warm ivory palette, WCAG AA) */
+body[data-global-theme="claude-light"],
+[data-panel-theme="claude-light"] {
+  --panel-bg: #FAF9F5;
+  --panel-fg: #141413;
+  --panel-border: #D1CFC5;
+  --panel-muted: #5E5D59;
+  --panel-accent: #B8471D;
+  --panel-on-accent: #FFFFFF;
+  --panel-link: #1C6EB5;
+  --panel-code-bg: #F0EEE6;
+  --panel-surface-raised: #F5F4ED;
+  --panel-hover: #E3DACC;
+  --syn-comment: #6A675D;
+  --syn-keyword: #B8471D;
+  --syn-string: #45752B;
+  --syn-number: #B0335F;
+  --syn-constant: #6A45C0;
+  --syn-function: #1668AE;
+  --syn-attr: #86660A;
+  --syn-escape: #0E776B;
+  --syn-operator: #5C5A52;
+  --alert-note-bg: #EAF1F8;
+  --alert-note-fg: #34618F;
+  --alert-tip-bg: #E7EDDF;
+  --alert-tip-fg: #45752B;
+  --alert-warn-bg: #F7F0DF;
+  --alert-warn-fg: #7A5C1C;
+  --alert-danger-bg: #FBECE9;
+  --alert-danger-fg: #A83E35;
+}
+
+/* 2. Claude Dark Dimmed (Official paletteDark neutral R=G=B low-glare ramp) */
+body[data-global-theme="claude-dark"],
+[data-panel-theme="claude-dark"] {
+  --panel-bg: #262626;
+  --panel-fg: #F0EFEA;
+  --panel-border: #454545;
+  --panel-muted: #B6B5AF;
+  --panel-accent: #E08A63;
+  --panel-on-accent: #1F1F1F;
+  --panel-link: #7FB4E0;
+  --panel-code-bg: #1F1F1F;
+  --panel-surface-raised: #333333;
+  --panel-hover: #383838;
+  --syn-comment: #93928C;
+  --syn-keyword: #E08A63;
+  --syn-string: #97BC80;
+  --syn-number: #DD93A9;
+  --syn-constant: #B79BEC;
+  --syn-function: #76B0E6;
+  --syn-attr: #D2B25E;
+  --syn-escape: #74B5A9;
+  --syn-operator: #B2B1AB;
+  --alert-note-bg: #23303D;
+  --alert-note-fg: #7FAEDC;
+  --alert-tip-bg: #263326;
+  --alert-tip-fg: #9CB87A;
+  --alert-warn-bg: #3A3323;
+  --alert-warn-fg: #D9A441;
+  --alert-danger-bg: #3A2624;
+  --alert-danger-fg: #E57366;
+}
+
+/* 3. Classic Light */
+body[data-global-theme="light"],
+[data-panel-theme="light"] {
+  --panel-bg: #FFFFFF;
+  --panel-fg: #24292F;
+  --panel-border: #D0D7DE;
+  --panel-muted: #57606A;
+  --panel-accent: #0969DA;
+  --panel-on-accent: #FFFFFF;
+  --panel-link: #0969DA;
+  --panel-code-bg: #F6F8FA;
+  --panel-surface-raised: #F3F4F6;
+  --panel-hover: #EAECEF;
+  --syn-comment: #6E7781;
+  --syn-keyword: #CF222E;
+  --syn-string: #0A3069;
+  --syn-number: #0550AE;
+  --syn-constant: #8250DF;
+  --syn-function: #8250DF;
+  --syn-attr: #953800;
+  --syn-escape: #116329;
+  --syn-operator: #24292F;
+  --alert-note-bg: #DDF4FF;
+  --alert-note-fg: #0969DA;
+  --alert-tip-bg: #DAFBE1;
+  --alert-tip-fg: #1A7F37;
+  --alert-warn-bg: #FFF8C5;
+  --alert-warn-fg: #9A6700;
+  --alert-danger-bg: #FFEBE9;
+  --alert-danger-fg: #CF222E;
+}
+
+/* 4. Classic Dark */
+body[data-global-theme="dark"],
+[data-panel-theme="dark"] {
+  --panel-bg: #1E1E1E;
+  --panel-fg: #D4D4D4;
+  --panel-border: #3C3C3C;
+  --panel-muted: #8C8C8C;
+  --panel-accent: #4EC9B0;
+  --panel-on-accent: #1E1E1E;
+  --panel-link: #569CD6;
+  --panel-code-bg: #161616;
+  --panel-surface-raised: #252526;
+  --panel-hover: #2D2D30;
+  --syn-comment: #6A9955;
+  --syn-keyword: #C586C0;
+  --syn-string: #CE9178;
+  --syn-number: #B5CEA8;
+  --syn-constant: #4FC1FF;
+  --syn-function: #DCDCAA;
+  --syn-attr: #9CDCFE;
+  --syn-escape: #D7BA7D;
+  --syn-operator: #D4D4D4;
+  --alert-note-bg: #1D2D3E;
+  --alert-note-fg: #58A6FF;
+  --alert-tip-bg: #1B2E22;
+  --alert-tip-fg: #3FB950;
+  --alert-warn-bg: #332B19;
+  --alert-warn-fg: #D29922;
+  --alert-danger-bg: #391D1F;
+  --alert-danger-fg: #F85149;
+}
+
+/* 5. Sepia */
+body[data-global-theme="sepia"],
+[data-panel-theme="sepia"] {
+  --panel-bg: #FDF6E3;
+  --panel-fg: #4F3E2E;
+  --panel-border: #DDD0B8;
+  --panel-muted: #7C6A58;
+  --panel-accent: #9E4B16;
+  --panel-on-accent: #FDF6E3;
+  --panel-link: #26609B;
+  --panel-code-bg: #F3EAD2;
+  --panel-surface-raised: #F7EFDB;
+  --panel-hover: #EAE0C8;
+  --syn-comment: #837664;
+  --syn-keyword: #9E4B16;
+  --syn-string: #3D6B2A;
+  --syn-number: #A6335A;
+  --syn-constant: #6344A6;
+  --syn-function: #26609B;
+  --syn-attr: #866310;
+  --syn-escape: #157369;
+  --syn-operator: #5F5041;
+  --alert-note-bg: #E8EFF2;
+  --alert-note-fg: #26609B;
+  --alert-tip-bg: #E7EEDB;
+  --alert-tip-fg: #3D6B2A;
+  --alert-warn-bg: #F5E9CB;
+  --alert-warn-fg: #866310;
+  --alert-danger-bg: #F6DFD9;
+  --alert-danger-fg: #A3362E;
+}
+
+/* 6. Forest */
+body[data-global-theme="forest"],
+[data-panel-theme="forest"] {
+  --panel-bg: #1B2B24;
+  --panel-fg: #DCE8E0;
+  --panel-border: #2F483D;
+  --panel-muted: #8FA89B;
+  --panel-accent: #6ECF96;
+  --panel-on-accent: #12201A;
+  --panel-link: #7AC4E6;
+  --panel-code-bg: #14221C;
+  --panel-surface-raised: #22362D;
+  --panel-hover: #294136;
+  --syn-comment: #769484;
+  --syn-keyword: #E69A73;
+  --syn-string: #8CD49B;
+  --syn-number: #E098B2;
+  --syn-constant: #B9A3EB;
+  --syn-function: #7AC4E6;
+  --syn-attr: #D9BF77;
+  --syn-escape: #6FD1C4;
+  --syn-operator: #AEC2B7;
+  --alert-note-bg: #1B3340;
+  --alert-note-fg: #7AC4E6;
+  --alert-tip-bg: #1D3B2C;
+  --alert-tip-fg: #6ECF96;
+  --alert-warn-bg: #363220;
+  --alert-warn-fg: #D9BF77;
+  --alert-danger-bg: #3B2325;
+  --alert-danger-fg: #EB7B75;
+}
+
+/* 7. Ocean */
+body[data-global-theme="ocean"],
+[data-panel-theme="ocean"] {
+  --panel-bg: #0D2B38;
+  --panel-fg: #E0FBFC;
+  --panel-border: #1F4E62;
+  --panel-muted: #92C2D1;
+  --panel-accent: #4DD0E1;
+  --panel-on-accent: #09202A;
+  --panel-link: #7AD7F0;
+  --panel-code-bg: #09202A;
+  --panel-surface-raised: #13394A;
+  --panel-hover: #17465B;
+  --syn-comment: #76A2B3;
+  --syn-keyword: #FF9F7A;
+  --syn-string: #8FE0A8;
+  --syn-number: #F09DC2;
+  --syn-constant: #C1A8FA;
+  --syn-function: #7AD7F0;
+  --syn-attr: #E6C775;
+  --syn-escape: #5CE0D2;
+  --syn-operator: #B2D4E0;
+  --alert-note-bg: #123B4D;
+  --alert-note-fg: #7AD7F0;
+  --alert-tip-bg: #123D36;
+  --alert-tip-fg: #8FE0A8;
+  --alert-warn-bg: #333422;
+  --alert-warn-fg: #E6C775;
+  --alert-danger-bg: #3D222B;
+  --alert-danger-fg: #FF8A80;
+}
+
+/* Authentic 3-tier workbench surface hierarchy when inheriting Claude themes */
+body[data-global-theme="claude-light"] #toolbar[data-panel-theme="inherit"],
+body[data-global-theme="claude-light"] #statusbar[data-panel-theme="inherit"] {
+  --panel-bg: #E8E6DC;
+}
+body[data-global-theme="claude-light"] #sidebar[data-panel-theme="inherit"] {
+  --panel-bg: #F0EEE6;
+}
+body[data-global-theme="claude-light"] #theme-drawer,
+body[data-global-theme="claude-light"] .modal-card,
+body[data-global-theme="claude-light"] #find-bar {
+  --panel-bg: #FFFFFF;
+}
+
+body[data-global-theme="claude-dark"] #toolbar[data-panel-theme="inherit"],
+body[data-global-theme="claude-dark"] #statusbar[data-panel-theme="inherit"] {
+  --panel-bg: #1F1F1F;
+}
+body[data-global-theme="claude-dark"] #sidebar[data-panel-theme="inherit"] {
+  --panel-bg: #2C2C2C;
+}
+body[data-global-theme="claude-dark"] #theme-drawer,
+body[data-global-theme="claude-dark"] .modal-card,
+body[data-global-theme="claude-dark"] #find-bar {
+  --panel-bg: #363636;
+}
+
+/* highlight.js semantic token mapping */
+.hljs {
+  color: var(--panel-fg);
+  background: transparent;
+}
+.hljs-comment,
+.hljs-quote {
+  color: var(--syn-comment);
+  font-style: italic;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-meta .hljs-keyword {
+  color: var(--syn-keyword);
+  font-weight: 600;
+}
+.hljs-string,
+.hljs-doctag,
+.hljs-regexp {
+  color: var(--syn-string);
+}
+.hljs-number,
+.hljs-literal {
+  color: var(--syn-number);
+}
+.hljs-title,
+.hljs-title\.function_,
+.hljs-section {
+  color: var(--syn-function);
+}
+.hljs-type,
+.hljs-title\.class_,
+.hljs-built_in,
+.hljs-symbol {
+  color: var(--syn-constant);
+}
+.hljs-attr,
+.hljs-attribute,
+.hljs-property {
+  color: var(--syn-attr);
+}
+.hljs-variable,
+.hljs-params {
+  color: var(--panel-fg);
+}
+.hljs-operator,
+.hljs-punctuation {
+  color: var(--syn-operator);
+}
+.hljs-addition {
+  color: var(--syn-string);
+}
+.hljs-deletion {
+  color: var(--syn-keyword);
+}

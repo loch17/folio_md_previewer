@@ -1,0 +1,169 @@
+"""Unit and integration tests for server.py REST API & path safety."""
+
+from __future__ import annotations
+
+import base64
+import json
+from pathlib import Path
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from server import create_server, resolve_safe_path
+
+
+class ServerApiTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name).resolve()
+        (self.root / "readme.md").write_text("# Root Doc\n\nHello workspace\n", encoding="utf-8")
+        (self.root / "notes").mkdir()
+        (self.root / "notes" / "todo.md").write_text("# Todo\n\n- [ ] Write tests\n", encoding="utf-8")
+
+        self.server = create_server(self.root, host="127.0.0.1", port=0)
+        self.port = self.server.server_port
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=3)
+        self.tmp.cleanup()
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        body: dict | None = None,
+    ) -> tuple[int, bytes, dict[str, str]]:
+        url = f"http://127.0.0.1:{self.port}{path}"
+        data = None
+        headers: dict[str, str] = {}
+        if body is not None:
+            data = json.dumps(body).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                return resp.status, resp.read(), dict(resp.headers.items())
+        except urllib.error.HTTPError as err:
+            return err.code, err.read(), dict(err.headers.items())
+
+    def test_resolve_safe_path_blocks_escape(self) -> None:
+        with self.assertRaises(PermissionError):
+            resolve_safe_path(self.root, "../../etc/passwd")
+        with self.assertRaises(PermissionError):
+            resolve_safe_path(self.root, "C:/Windows/System32")
+        with self.assertRaises(PermissionError):
+            resolve_safe_path(self.root, "")
+
+    def test_info_and_tree(self) -> None:
+        status, raw, _ = self.request("GET", "/api/info")
+        self.assertEqual(status, 200)
+        info = json.loads(raw.decode("utf-8"))
+        self.assertTrue(info["server_mode"])
+        self.assertEqual(Path(info["root"]).resolve(), self.root)
+
+        status, raw, _ = self.request("GET", "/api/tree")
+        self.assertEqual(status, 200)
+        tree = json.loads(raw.decode("utf-8"))["tree"]
+        names = [n["name"] for n in tree]
+        self.assertEqual(names, ["notes", "readme.md"])
+        self.assertEqual(tree[0]["children"][0]["path"], "notes/todo.md")
+
+    def test_crud_and_conflict_detection(self) -> None:
+        # Create dir and file
+        status, _, _ = self.request("POST", "/api/file", {"path": "docs", "type": "dir"})
+        self.assertEqual(status, 201)
+        status, raw, _ = self.request(
+            "POST",
+            "/api/file",
+            {"path": "docs/guide.md", "type": "file", "content": "# Guide\n"},
+        )
+        self.assertEqual(status, 201)
+        mtime1 = json.loads(raw.decode("utf-8"))["mtime"]
+
+        # Read file
+        status, raw, _ = self.request("GET", "/api/file?path=docs/guide.md")
+        self.assertEqual(status, 200)
+        doc = json.loads(raw.decode("utf-8"))
+        self.assertEqual(doc["content"], "# Guide\n")
+
+        # Save with stale expected_mtime -> 409 conflict
+        status, raw, _ = self.request(
+            "PUT",
+            "/api/file",
+            {"path": "docs/guide.md", "content": "# Updated\n", "expected_mtime": mtime1 - 10.0},
+        )
+        self.assertEqual(status, 409)
+        conflict = json.loads(raw.decode("utf-8"))
+        self.assertEqual(conflict["error"], "conflict")
+
+        # Save with force -> 200
+        status, raw, _ = self.request(
+            "PUT",
+            "/api/file",
+            {"path": "docs/guide.md", "content": "# Updated\n", "expected_mtime": mtime1 - 10.0, "force": True},
+        )
+        self.assertEqual(status, 200)
+
+        # Rename
+        status, _, _ = self.request(
+            "POST",
+            "/api/rename",
+            {"old_path": "docs/guide.md", "new_path": "docs/manual.md"},
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue((self.root / "docs" / "manual.md").is_file())
+
+        # Search
+        status, raw, _ = self.request("GET", "/api/search?q=updated")
+        self.assertEqual(status, 200)
+        results = json.loads(raw.decode("utf-8"))["results"]
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["path"], "docs/manual.md")
+
+        # Delete
+        status, _, _ = self.request("DELETE", "/api/file?path=docs/manual.md")
+        self.assertEqual(status, 200)
+        self.assertFalse((self.root / "docs" / "manual.md").exists())
+
+    def test_assets_upload_and_raw_serve(self) -> None:
+        png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+        b64 = base64.b64encode(png_bytes).decode("ascii")
+        status, raw, _ = self.request(
+            "POST",
+            "/api/assets",
+            {"doc_path": "notes/todo.md", "filename": "clip.png", "data_base64": b64},
+        )
+        self.assertEqual(status, 201)
+        payload = json.loads(raw.decode("utf-8"))
+        self.assertTrue(payload["rel_url"].startswith("assets/"))
+        self.assertTrue(payload["workspace_path"].startswith("notes/assets/"))
+
+        status, raw_img, headers = self.request("GET", payload["api_url"])
+        self.assertEqual(status, 200)
+        self.assertEqual(raw_img, png_bytes)
+        self.assertIn("image/png", headers.get("Content-Type", ""))
+
+    def test_workspace_switch_and_traversal_forbidden(self) -> None:
+        status, _, _ = self.request("GET", "/api/file?path=../../secret.txt")
+        self.assertEqual(status, 403)
+
+        alt_dir = self.root / "notes"
+        status, raw, _ = self.request("POST", "/api/workspace", {"root": str(alt_dir)})
+        self.assertEqual(status, 200)
+        self.assertEqual(Path(json.loads(raw.decode("utf-8"))["root"]).resolve(), alt_dir.resolve())
+
+        status, raw, _ = self.request("GET", "/api/tree")
+        self.assertEqual(status, 200)
+        names = [n["name"] for n in json.loads(raw.decode("utf-8"))["tree"]]
+        self.assertEqual(names, ["todo.md"])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
