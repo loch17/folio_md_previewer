@@ -1422,6 +1422,14 @@ console.log('F(10) =', fibonacci(10));
         },
       },
       {
+        name: 'nano',
+        aliases: ['shorthand', 'quick', 'note'],
+        argsHint: '',
+        group: '视图',
+        description: '打开独立 Nano 速记置顶窗',
+        run: () => global.MdApi.openNanoWindow(null),
+      },
+      {
         name: 'hibernate',
         aliases: ['tray', 'sleep'],
         argsHint: '',
@@ -1992,6 +2000,10 @@ console.log('F(10) =', fibonacci(10));
       global.MdApi?.hibernateWindow();
     });
 
+    $('btn-settings-open-nano')?.addEventListener('click', () => {
+      closeSettings();
+      global.MdApi?.openNanoWindow(null);
+    });
     $('btn-settings-open-file')?.addEventListener('click', () => {
       closeSettings();
       $('file-input')?.click();
@@ -2088,6 +2100,7 @@ console.log('F(10) =', fibonacci(10));
     $('btn-save')?.addEventListener('click', () => saveCurrentFile(false));
     $('btn-command-palette')?.addEventListener('click', () => openCommandPalette('/'));
 
+    $('pill-nano')?.addEventListener('click', () => global.MdApi?.openNanoWindow(null));
     $('pill-sync')?.addEventListener('click', () => toggleSyncScroll());
     $('pill-autosave')?.addEventListener('click', () => toggleAutosave());
     $('pill-typewriter')?.addEventListener('click', () => toggleTypewriter());

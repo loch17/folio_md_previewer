@@ -18,6 +18,7 @@ use workspace::{
 struct AppState {
     root: Mutex<PathBuf>,
     initial_file: Mutex<Option<String>>,
+    nano_file: Mutex<Option<String>>,
     hibernate_on_close: AtomicBool,
     allow_exit: AtomicBool,
 }
@@ -31,6 +32,16 @@ struct InfoResponse {
     root_name: String,
     initial_file: Option<String>,
     hibernate_on_close: bool,
+}
+
+#[derive(Serialize)]
+struct NanoInfoResponse {
+    server_mode: bool,
+    desktop_mode: bool,
+    version: &'static str,
+    root: String,
+    root_name: String,
+    initial_file: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -78,12 +89,13 @@ fn default_workspace_root() -> PathBuf {
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
-fn resolve_startup_target<I, S>(args: I) -> (Option<PathBuf>, Option<String>, bool)
+fn resolve_startup_target<I, S>(args: I) -> (Option<PathBuf>, Option<String>, bool, bool)
 where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
     let mut start_in_tray = false;
+    let mut start_nano = false;
     let mut picked_root: Option<PathBuf> = None;
     let mut picked_file: Option<String> = None;
 
@@ -94,6 +106,10 @@ where
         }
         if s == "--tray" || s == "--minimized" {
             start_in_tray = true;
+            continue;
+        }
+        if s == "--nano" {
+            start_nano = true;
             continue;
         }
         if s.starts_with('-') {
@@ -117,7 +133,7 @@ where
         }
     }
 
-    (picked_root, picked_file, start_in_tray)
+    (picked_root, picked_file, start_in_tray, start_nano)
 }
 
 #[cfg(windows)]
@@ -142,6 +158,15 @@ fn root_name_of(root: &Path) -> String {
         .unwrap_or_else(|| display_path(root))
 }
 
+fn schedule_dormant_trim(app: AppHandle) {
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+        if app.webview_windows().is_empty() {
+            trim_working_set();
+        }
+    });
+}
+
 fn open_or_focus_main_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.unminimize();
@@ -160,19 +185,46 @@ fn open_or_focus_main_window(app: &AppHandle) {
         return;
     };
 
-    win.on_window_event(|event| {
+    let app_clone = app.clone();
+    win.on_window_event(move |event| {
         if let WindowEvent::Destroyed = event {
-            std::thread::spawn(|| {
-                std::thread::sleep(std::time::Duration::from_millis(1200));
-                trim_working_set();
-            });
+            schedule_dormant_trim(app_clone.clone());
         }
     });
 }
 
-fn close_main_window_to_hibernate(app: &AppHandle) {
-    if let Some(win) = app.get_webview_window("main") {
-        let _ = win.close();
+fn open_or_focus_nano_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("nano") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        return;
+    }
+
+    let Ok(win) = WebviewWindowBuilder::new(app, "nano", WebviewUrl::App("nano.html".into()))
+        .title("Nano Shorthand — Markdown Work")
+        .inner_size(460.0, 580.0)
+        .min_inner_size(320.0, 220.0)
+        .always_on_top(true)
+        .resizable(true)
+        .build()
+    else {
+        return;
+    };
+
+    let app_clone = app.clone();
+    win.on_window_event(move |event| {
+        if let WindowEvent::Destroyed = event {
+            schedule_dormant_trim(app_clone.clone());
+        }
+    });
+}
+
+fn close_all_windows_to_hibernate(app: &AppHandle) {
+    for label in ["main", "nano"] {
+        if let Some(win) = app.get_webview_window(label) {
+            let _ = win.close();
+        }
     }
 }
 
@@ -188,6 +240,20 @@ fn api_info(state: State<'_, AppState>) -> Result<InfoResponse, String> {
         root_name: root_name_of(&root),
         initial_file,
         hibernate_on_close: state.hibernate_on_close.load(Ordering::SeqCst),
+    })
+}
+
+#[tauri::command]
+fn api_nano_info(state: State<'_, AppState>) -> Result<NanoInfoResponse, String> {
+    let root = state.root.lock().map_err(|e| ApiError::internal(e.to_string()).to_json_string())?.clone();
+    let initial_file = state.nano_file.lock().ok().and_then(|mut g| g.take());
+    Ok(NanoInfoResponse {
+        server_mode: true,
+        desktop_mode: true,
+        version: "2.0.0",
+        root: display_path(&root),
+        root_name: root_name_of(&root),
+        initial_file,
     })
 }
 
@@ -302,7 +368,69 @@ fn api_search_workspace(
 #[tauri::command]
 fn api_hibernate(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     state.allow_exit.store(false, Ordering::SeqCst);
-    close_main_window_to_hibernate(&app);
+    close_all_windows_to_hibernate(&app);
+    Ok(())
+}
+
+#[tauri::command]
+fn api_open_nano(app: AppHandle, state: State<'_, AppState>, file_path: Option<String>) -> Result<(), String> {
+    if let Some(ref f) = file_path {
+        if let Ok(mut guard) = state.nano_file.lock() {
+            *guard = Some(f.clone());
+        }
+    }
+    let root_now = state.root.lock().map(|g| display_path(&g)).unwrap_or_default();
+    if let Some(win) = app.get_webview_window("nano") {
+        let _ = win.emit(
+            "nano-open-target",
+            OpenTargetEvent {
+                root: root_now,
+                file: file_path,
+            },
+        );
+    }
+    open_or_focus_nano_window(&app);
+    Ok(())
+}
+
+#[tauri::command]
+fn api_open_main_with_file(app: AppHandle, state: State<'_, AppState>, file_path: Option<String>) -> Result<(), String> {
+    if let Some(ref f) = file_path {
+        if let Ok(mut guard) = state.initial_file.lock() {
+            *guard = Some(f.clone());
+        }
+    }
+    let root_now = state.root.lock().map(|g| display_path(&g)).unwrap_or_default();
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.emit(
+            "desktop-open-target",
+            OpenTargetEvent {
+                root: root_now,
+                file: file_path,
+            },
+        );
+    }
+    open_or_focus_main_window(&app);
+    Ok(())
+}
+
+#[tauri::command]
+fn api_nano_set_always_on_top(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    if let Some(win) = app.get_webview_window("nano") {
+        win.set_always_on_top(enabled)
+            .map_err(|e| ApiError::internal(e.to_string()).to_json_string())?;
+    }
+    Ok(enabled)
+}
+
+#[tauri::command]
+fn api_nano_set_size(app: AppHandle, width: f64, height: f64) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("nano") {
+        let w = width.clamp(300.0, 1600.0);
+        let h = height.clamp(200.0, 1200.0);
+        win.set_size(tauri::LogicalSize::new(w, h))
+            .map_err(|e| ApiError::internal(e.to_string()).to_json_string())?;
+    }
     Ok(())
 }
 
@@ -371,13 +499,20 @@ fn extract_query_param(query: &str, key: &str) -> Option<String> {
 }
 
 fn main() {
-    let (arg_root, arg_file, start_in_tray) = resolve_startup_target(std::env::args().skip(1));
+    let (arg_root, arg_file, start_in_tray, start_nano) = resolve_startup_target(std::env::args().skip(1));
     let initial_root = arg_root.unwrap_or_else(default_workspace_root);
     let initial_root_canon = std::fs::canonicalize(&initial_root).unwrap_or(initial_root);
 
+    let (main_init_file, nano_init_file) = if start_nano {
+        (None, arg_file)
+    } else {
+        (arg_file, None)
+    };
+
     let app_state = AppState {
         root: Mutex::new(initial_root_canon),
-        initial_file: Mutex::new(arg_file),
+        initial_file: Mutex::new(main_init_file),
+        nano_file: Mutex::new(nano_init_file),
         hibernate_on_close: AtomicBool::new(true),
         allow_exit: AtomicBool::new(false),
     };
@@ -385,31 +520,52 @@ fn main() {
     let app = tauri::Builder::default()
         .manage(app_state)
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            let (new_root, new_file, wants_tray) = resolve_startup_target(argv.iter().skip(1));
+            let (new_root, new_file, wants_tray, wants_nano) = resolve_startup_target(argv.iter().skip(1));
             if let Some(state) = app.try_state::<AppState>() {
                 if let Some(ref r) = new_root {
                     if let Ok(mut guard) = state.root.lock() {
                         *guard = r.clone();
                     }
                 }
-                if new_file.is_some() {
-                    if let Ok(mut guard) = state.initial_file.lock() {
-                        *guard = new_file.clone();
-                    }
-                }
                 let root_now = state.root.lock().map(|g| display_path(&g)).unwrap_or_default();
-                if let Some(win) = app.get_webview_window("main") {
-                    let _ = win.emit(
-                        "desktop-open-target",
-                        OpenTargetEvent {
-                            root: root_now,
-                            file: new_file,
-                        },
-                    );
+                if wants_nano {
+                    if new_file.is_some() {
+                        if let Ok(mut guard) = state.nano_file.lock() {
+                            *guard = new_file.clone();
+                        }
+                    }
+                    if let Some(win) = app.get_webview_window("nano") {
+                        let _ = win.emit(
+                            "nano-open-target",
+                            OpenTargetEvent {
+                                root: root_now,
+                                file: new_file,
+                            },
+                        );
+                    }
+                } else {
+                    if new_file.is_some() {
+                        if let Ok(mut guard) = state.initial_file.lock() {
+                            *guard = new_file.clone();
+                        }
+                    }
+                    if let Some(win) = app.get_webview_window("main") {
+                        let _ = win.emit(
+                            "desktop-open-target",
+                            OpenTargetEvent {
+                                root: root_now,
+                                file: new_file,
+                            },
+                        );
+                    }
                 }
             }
             if !wants_tray {
-                open_or_focus_main_window(app);
+                if wants_nano {
+                    open_or_focus_nano_window(app);
+                } else {
+                    open_or_focus_main_window(app);
+                }
             }
         }))
         .register_uri_scheme_protocol("mdraw", |ctx, req| {
@@ -440,11 +596,12 @@ fn main() {
             })
         })
         .setup(move |app| {
-            let show_item = MenuItem::with_id(app, "show", "打开 Markdown Work", true, None::<&str>)?;
-            let hibernate_item = MenuItem::with_id(app, "hibernate", "休眠到托盘（释放内存）", true, None::<&str>)?;
+            let show_item = MenuItem::with_id(app, "show", "打开 Markdown Work 主窗口", true, None::<&str>)?;
+            let nano_item = MenuItem::with_id(app, "nano", "打开 Nano 速记窗", true, None::<&str>)?;
+            let hibernate_item = MenuItem::with_id(app, "hibernate", "休眠全部窗口（释放内存）", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
             let quit_item = MenuItem::with_id(app, "quit", "彻底退出", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show_item, &hibernate_item, &sep, &quit_item])?;
+            let menu = Menu::with_items(app, &[&show_item, &nano_item, &hibernate_item, &sep, &quit_item])?;
 
             let tray_icon = tauri::include_image!("icons/32x32.png");
             TrayIconBuilder::with_id("main-tray")
@@ -464,7 +621,8 @@ fn main() {
                 })
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => open_or_focus_main_window(app),
-                    "hibernate" => close_main_window_to_hibernate(app),
+                    "nano" => open_or_focus_nano_window(app),
+                    "hibernate" => close_all_windows_to_hibernate(app),
                     "quit" => {
                         if let Some(state) = app.try_state::<AppState>() {
                             state.allow_exit.store(true, Ordering::SeqCst);
@@ -475,15 +633,18 @@ fn main() {
                 })
                 .build(app)?;
 
-            if !start_in_tray {
-                open_or_focus_main_window(app.handle());
-            } else {
+            if start_in_tray {
                 trim_working_set();
+            } else if start_nano {
+                open_or_focus_nano_window(app.handle());
+            } else {
+                open_or_focus_main_window(app.handle());
             }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             api_info,
+            api_nano_info,
             api_switch_workspace,
             api_tree,
             api_read_file,
@@ -497,6 +658,10 @@ fn main() {
             api_hibernate,
             api_set_hibernate_on_close,
             api_open_external,
+            api_open_nano,
+            api_open_main_with_file,
+            api_nano_set_always_on_top,
+            api_nano_set_size,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Markdown Work desktop application");

@@ -27,7 +27,7 @@ fn sync_frontend_dist() -> io::Result<()> {
     }
     fs::create_dir_all(&dist_dir)?;
 
-    for file in ["index.html", "favicon.svg"] {
+    for file in ["index.html", "nano.html", "favicon.svg"] {
         let src = project_root.join(file);
         println!("cargo:rerun-if-changed={}", src.display());
         if src.is_file() {

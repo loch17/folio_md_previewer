@@ -222,6 +222,40 @@
       }
       return invokeTauri('api_open_external', { url });
     },
+
+    getNanoInfo() {
+      if (isDesktopMode()) {
+        return invokeTauri('api_nano_info');
+      }
+      return this.detectServer();
+    },
+
+    openNanoWindow(filePath = null) {
+      if (isDesktopMode()) {
+        return invokeTauri('api_open_nano', { filePath });
+      }
+      const qs = filePath ? `?file=${encodeURIComponent(filePath)}` : '';
+      window.open(`nano.html${qs}`, 'md_work_nano', 'width=460,height=580,resizable=yes');
+      return Promise.resolve();
+    },
+
+    openMainWithFile(filePath = null) {
+      if (isDesktopMode()) {
+        return invokeTauri('api_open_main_with_file', { filePath });
+      }
+      window.open('index.html', '_blank');
+      return Promise.resolve();
+    },
+
+    setNanoAlwaysOnTop(enabled) {
+      if (!isDesktopMode()) return Promise.resolve(Boolean(enabled));
+      return invokeTauri('api_nano_set_always_on_top', { enabled: Boolean(enabled) });
+    },
+
+    setNanoSize(width, height) {
+      if (!isDesktopMode()) return Promise.resolve();
+      return invokeTauri('api_nano_set_size', { width, height });
+    },
   };
 
   global.MdApi = MdApi;

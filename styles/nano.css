@@ -1,0 +1,322 @@
+/**
+ * styles/nano.css — Compact always-on-top Nano Shorthand quick-note chrome.
+ */
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family: var(--md-font-family);
+  background: var(--panel-bg);
+  color: var(--panel-fg);
+  -webkit-font-smoothing: antialiased;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--panel-border);
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--panel-muted);
+}
+
+.nano-stage {
+  width: 100vw;
+  height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--panel-surface-raised, var(--panel-bg));
+}
+
+.nano-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background: var(--panel-bg);
+  color: var(--panel-fg);
+  overflow: hidden;
+}
+
+/* Browser wide-tab preview framing: keep desktop Tauri window full-bleed */
+@media (min-width: 860px) {
+  body:not(.is-desktop) .nano-shell {
+    width: min(var(--nano-preview-w, 460px), 96vw);
+    height: min(var(--nano-preview-h, 580px), 92vh);
+    border: 1px solid var(--panel-border);
+    border-radius: 12px;
+    box-shadow: 0 18px 46px rgba(0, 0, 0, 0.2);
+  }
+}
+
+.nano-header {
+  height: 38px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 10px;
+  background: var(--panel-surface-raised, var(--panel-code-bg));
+  border-bottom: 1px solid var(--panel-border);
+}
+
+.nano-header-left,
+.nano-header-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.nano-header-left {
+  flex: 1 1 auto;
+}
+
+.nano-badge {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--panel-accent);
+  color: var(--panel-on-accent, #ffffff);
+  flex-shrink: 0;
+}
+
+.nano-file-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 220px;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid var(--panel-border);
+  background: var(--panel-bg);
+  color: var(--panel-fg);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.nano-dirty-dot {
+  color: var(--panel-accent);
+  font-size: 12px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.nano-btn {
+  height: 25px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid var(--panel-border);
+  background: var(--panel-bg);
+  color: var(--panel-fg);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.nano-btn:hover {
+  background: var(--panel-hover);
+  border-color: var(--panel-accent);
+}
+
+.nano-btn.is-active,
+.nano-btn-accent {
+  border-color: var(--panel-accent);
+  color: var(--panel-accent);
+  font-weight: 600;
+}
+
+.nano-btn.has-dirty {
+  background: var(--panel-accent);
+  color: var(--panel-on-accent, #ffffff);
+  border-color: var(--panel-accent);
+}
+
+.nano-strip {
+  height: 32px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--panel-border);
+  background: var(--panel-bg);
+}
+
+.nano-seg,
+.nano-size-group {
+  display: inline-flex;
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.nano-seg-btn,
+.nano-size-btn {
+  height: 22px;
+  padding: 0 8px;
+  border: none;
+  background: transparent;
+  color: var(--panel-muted);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.nano-seg-btn + .nano-seg-btn,
+.nano-size-btn + .nano-size-btn {
+  border-left: 1px solid var(--panel-border);
+}
+
+.nano-seg-btn:hover,
+.nano-size-btn:hover {
+  background: var(--panel-hover);
+  color: var(--panel-fg);
+}
+
+.nano-seg-btn.is-active,
+.nano-size-btn.is-active {
+  background: var(--panel-hover);
+  color: var(--panel-accent);
+}
+
+.nano-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: row;
+  overflow: hidden;
+}
+
+.nano-pane {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.nano-body.mode-edit #nano-preview-wrap {
+  display: none;
+}
+
+.nano-body.mode-preview #nano-editor-wrap {
+  display: none;
+}
+
+.nano-body.mode-split #nano-editor-wrap {
+  border-right: 1px solid var(--panel-border);
+}
+
+@media (max-width: 579px) {
+  .nano-body.mode-split {
+    flex-direction: column;
+  }
+  .nano-body.mode-split #nano-editor-wrap {
+    border-right: none;
+    border-bottom: 1px solid var(--panel-border);
+  }
+}
+
+#nano-editor {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  border: none;
+  outline: none;
+  resize: none;
+  padding: 12px 14px;
+  background: transparent;
+  color: var(--panel-fg);
+  font-family: var(--md-mono-family);
+  font-size: 13.5px;
+  line-height: 1.65;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+#nano-preview {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 12px 16px;
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+#nano-preview h1:first-child,
+#nano-preview h2:first-child,
+#nano-preview h3:first-child {
+  margin-top: 0;
+}
+
+.nano-footer {
+  height: 32px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 10px;
+  border-top: 1px solid var(--panel-border);
+  background: var(--panel-surface-raised, var(--panel-code-bg));
+  font-size: 11px;
+  color: var(--panel-muted);
+}
+
+.nano-footer-left,
+.nano-footer-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.nano-dot-sep {
+  opacity: 0.6;
+}
+
+.nano-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 40px;
+  transform: translateX(-50%);
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--panel-border);
+  background: var(--panel-surface-raised, var(--panel-bg));
+  color: var(--panel-fg);
+  font-size: 11px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+  z-index: 99;
+  pointer-events: none;
+}

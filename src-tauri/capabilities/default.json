@@ -3,7 +3,8 @@
   "identifier": "default",
   "description": "Default capability for Markdown Work main window",
   "windows": [
-    "main"
+    "main",
+    "nano"
   ],
   "permissions": [
     "core:default",
