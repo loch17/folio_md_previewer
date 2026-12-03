@@ -1,0 +1,155 @@
+[
+  {
+    "step": "browser-fix-parser.js",
+    "ttft_s": 8.62,
+    "total_s": 100.47,
+    "prompt_tokens": 1260,
+    "completion_tokens": 3413,
+    "reasoning_chars": 8668,
+    "tps": 37.16
+  },
+  {
+    "step": "browser-fix-parser.js",
+    "ttft_s": 10.11,
+    "total_s": 101.93,
+    "prompt_tokens": 1519,
+    "completion_tokens": 3392,
+    "reasoning_chars": 8469,
+    "tps": 36.94
+  },
+  {
+    "step": "style.css-gen",
+    "ttft_s": 35.79,
+    "total_s": 147.18,
+    "prompt_tokens": 5251,
+    "completion_tokens": 3890,
+    "reasoning_chars": 1600,
+    "tps": 34.92
+  },
+  {
+    "step": "app.js-gen",
+    "ttft_s": 37.52,
+    "total_s": 214.21,
+    "prompt_tokens": 5448,
+    "completion_tokens": 6012,
+    "reasoning_chars": 7658,
+    "tps": 34.03
+  },
+  {
+    "step": "browser-fix-style.css",
+    "ttft_s": 26.84,
+    "total_s": 172.32,
+    "prompt_tokens": 3997,
+    "completion_tokens": 5151,
+    "reasoning_chars": 8059,
+    "tps": 35.41
+  },
+  {
+    "step": "browser-fix-app.js",
+    "ttft_s": 31.37,
+    "total_s": 220.74,
+    "prompt_tokens": 4580,
+    "completion_tokens": 6560,
+    "reasoning_chars": 7829,
+    "tps": 34.64
+  },
+  {
+    "step": "browser-fix-app.js",
+    "ttft_s": 32.34,
+    "total_s": 221.99,
+    "prompt_tokens": 4765,
+    "completion_tokens": 6561,
+    "reasoning_chars": 6967,
+    "tps": 34.6
+  },
+  {
+    "step": "browser-fix-app.js",
+    "ttft_s": 31.92,
+    "total_s": 222.46,
+    "prompt_tokens": 4726,
+    "completion_tokens": 6559,
+    "reasoning_chars": 6903,
+    "tps": 34.42
+  },
+  {
+    "step": "browser-fix-style.css",
+    "ttft_s": 23.66,
+    "total_s": 173.55,
+    "prompt_tokens": 3526,
+    "completion_tokens": 5336,
+    "reasoning_chars": 7824,
+    "tps": 35.6
+  },
+  {
+    "step": "claude-index.html",
+    "ttft_s": 48.73,
+    "total_s": 308.86,
+    "prompt_tokens": 4689,
+    "completion_tokens": 8082,
+    "reasoning_chars": 12647,
+    "tps": 31.07
+  },
+  {
+    "step": "claude-style.css",
+    "ttft_s": 27.97,
+    "total_s": 183.44,
+    "prompt_tokens": 4222,
+    "completion_tokens": 4939,
+    "reasoning_chars": 3723,
+    "tps": 31.77
+  },
+  {
+    "step": "claude-app.js",
+    "ttft_s": 32.15,
+    "total_s": 368.72,
+    "prompt_tokens": 4805,
+    "completion_tokens": 10240,
+    "reasoning_chars": 24839,
+    "tps": 30.42
+  },
+  {
+    "step": "claude-app.js-repair-1",
+    "ttft_s": 25.08,
+    "total_s": 162.75,
+    "prompt_tokens": 3853,
+    "completion_tokens": 4407,
+    "reasoning_chars": 510,
+    "tps": 32.01
+  },
+  {
+    "step": "browser-fix-style.css",
+    "ttft_s": 27.65,
+    "total_s": 290.44,
+    "prompt_tokens": 4139,
+    "completion_tokens": 8192,
+    "reasoning_chars": 22165,
+    "tps": 31.17
+  },
+  {
+    "step": "browser-fix-style.css",
+    "ttft_s": 20.69,
+    "total_s": 114.55,
+    "prompt_tokens": 3153,
+    "completion_tokens": 3069,
+    "reasoning_chars": 0,
+    "tps": 32.7
+  },
+  {
+    "step": "browser-fix-app.js",
+    "ttft_s": 30.44,
+    "total_s": 172.0,
+    "prompt_tokens": 4512,
+    "completion_tokens": 4497,
+    "reasoning_chars": 0,
+    "tps": 31.77
+  },
+  {
+    "step": "browser-fix-style.css",
+    "ttft_s": 31.31,
+    "total_s": 157.35,
+    "prompt_tokens": 4667,
+    "completion_tokens": 4020,
+    "reasoning_chars": 0,
+    "tps": 31.9
+  }
+]
