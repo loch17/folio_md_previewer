@@ -3,3 +3,8 @@ __pycache__/
 *.pyo
 .DS_Store
 Thumbs.db
+src-tauri/target/
+src-tauri/dist/
+src-tauri/gen/
+dist/
+

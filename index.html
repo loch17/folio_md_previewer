@@ -273,6 +273,23 @@
               </div>
             </div>
 
+            <div id="settings-desktop-section" class="setting-section" hidden>
+              <div class="setting-section-title">桌面独立应用与托盘休眠</div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">关闭窗口时休眠到系统托盘</div>
+                  <div class="setting-desc">关闭窗口时自动销毁 WebView 渲染内核以大幅释放常驻内存；点击托盘图标可秒速恢复</div>
+                </div>
+                <label class="toggle-switch">
+                  <input id="setting-hibernate-on-close" type="checkbox">
+                  <span class="toggle-slider"></span>
+                </label>
+              </div>
+              <div class="setting-actions-grid">
+                <button id="btn-settings-hibernate-now" class="tb-btn" type="button">立即休眠到托盘 (/hibernate)</button>
+              </div>
+            </div>
+
             <div class="setting-section">
               <div class="setting-section-title">文件导入与导出</div>
               <div class="setting-actions-grid">

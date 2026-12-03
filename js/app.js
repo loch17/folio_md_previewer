@@ -86,6 +86,7 @@ console.log('F(10) =', fibonacci(10));
     autosave: false,
     autosaveDelay: 1500,
     autoReloadExternal: true,
+    hibernateOnClose: true,
     syncScroll: true,
     typewriter: false,
     focusMode: false,
@@ -116,6 +117,7 @@ console.log('F(10) =', fibonacci(10));
 
   const state = {
     serverMode: false,
+    desktopMode: false,
     workspaceRoot: '',
     currentPath: null, // POSIX relative path when editing workspace file
     currentName: '未命名文档.md',
@@ -185,6 +187,7 @@ console.log('F(10) =', fibonacci(10));
     merged.autosave = Boolean(merged.autosave);
     merged.autosaveDelay = Math.max(500, Math.min(10000, Number(merged.autosaveDelay) || 1500));
     merged.autoReloadExternal = merged.autoReloadExternal !== false;
+    merged.hibernateOnClose = merged.hibernateOnClose !== false;
     merged.syncScroll = merged.syncScroll !== false;
     merged.typewriter = Boolean(merged.typewriter);
     merged.focusMode = Boolean(merged.focusMode);
@@ -219,6 +222,7 @@ console.log('F(10) =', fibonacci(10));
     setChecked('setting-autosave', s.autosave);
     setValue('setting-autosave-delay', s.autosaveDelay);
     setChecked('setting-auto-reload', s.autoReloadExternal);
+    setChecked('setting-hibernate-on-close', s.hibernateOnClose);
     setChecked('setting-sync-scroll', s.syncScroll);
     setChecked('setting-typewriter', s.typewriter);
     setChecked('setting-focus-mode', s.focusMode);
@@ -255,6 +259,10 @@ console.log('F(10) =', fibonacci(10));
         autoPair: s.autoPair,
         smartEnter: s.smartEnter,
       });
+    }
+
+    if (state.desktopMode && global.MdApi?.setHibernateOnClose) {
+      global.MdApi.setHibernateOnClose(s.hibernateOnClose).catch(() => {});
     }
 
     syncSettingsUi();
@@ -443,6 +451,7 @@ console.log('F(10) =', fibonacci(10));
       const html = global.MdParser.parseMarkdown(text, {
         docPath: state.currentPath,
         serverMode: state.serverMode,
+        rawUrlPrefix: global.MdApi ? global.MdApi.getRawAssetPrefix() : '/api/raw?path=',
       });
       preview.innerHTML = html;
       renderMermaidBlocks();
@@ -1413,6 +1422,20 @@ console.log('F(10) =', fibonacci(10));
         },
       },
       {
+        name: 'hibernate',
+        aliases: ['tray', 'sleep'],
+        argsHint: '',
+        group: '模式',
+        description: '销毁窗口并休眠到系统托盘释放内存（桌面独立版）',
+        run() {
+          if (!state.desktopMode) {
+            showToast('仅桌面独立版 (.exe) 支持休眠到系统托盘', 'info');
+            return;
+          }
+          global.MdApi.hibernateWindow();
+        },
+      },
+      {
         name: 'reset',
         aliases: [],
         argsHint: '',
@@ -1963,6 +1986,11 @@ console.log('F(10) =', fibonacci(10));
     $('setting-autosave')?.addEventListener('change', (e) => updateSetting('autosave', e.target.checked));
     $('setting-autosave-delay')?.addEventListener('change', (e) => updateSetting('autosaveDelay', Number(e.target.value) || 1500));
     $('setting-auto-reload')?.addEventListener('change', (e) => updateSetting('autoReloadExternal', e.target.checked));
+    $('setting-hibernate-on-close')?.addEventListener('change', (e) => updateSetting('hibernateOnClose', e.target.checked));
+    $('btn-settings-hibernate-now')?.addEventListener('click', () => {
+      closeSettings();
+      global.MdApi?.hibernateWindow();
+    });
 
     $('btn-settings-open-file')?.addEventListener('click', () => {
       closeSettings();
@@ -2144,6 +2172,13 @@ console.log('F(10) =', fibonacci(10));
             lbImg.src = img.src;
             lb.hidden = false;
           }
+          return;
+        }
+
+        const extLink = e.target.closest('a[href^="http://"], a[href^="https://"]');
+        if (extLink && state.desktopMode) {
+          e.preventDefault();
+          global.MdApi.openExternal(extLink.href);
         }
       });
 
@@ -2327,7 +2362,28 @@ console.log('F(10) =', fibonacci(10));
 
     const info = await global.MdApi.detectServer();
     state.serverMode = Boolean(info && info.server_mode);
-    const badgeText = state.serverMode ? '本地工作区已连接' : '离线模式';
+    state.desktopMode = Boolean(info && info.desktop_mode);
+    const desktopSection = $('settings-desktop-section');
+    if (desktopSection) desktopSection.hidden = !state.desktopMode;
+
+    if (state.desktopMode) {
+      global.MdApi.setHibernateOnClose(state.settings.hibernateOnClose).catch(() => {});
+      if (global.__TAURI__?.event?.listen) {
+        global.__TAURI__.event.listen('desktop-open-target', async (ev) => {
+          const payload = ev && ev.payload ? ev.payload : {};
+          if (payload.root) state.workspaceRoot = payload.root;
+          syncWorkspaceInputs();
+          await refreshTree();
+          if (payload.file) {
+            await openWorkspaceFile(payload.file, true);
+          }
+        });
+      }
+    }
+
+    const badgeText = state.desktopMode
+      ? '桌面独立版'
+      : (state.serverMode ? '本地工作区已连接' : '离线模式');
     ['server-mode-badge', 'settings-server-status'].forEach((id) => {
       const badge = $(id);
       if (badge) {
@@ -2342,7 +2398,9 @@ console.log('F(10) =', fibonacci(10));
       await refreshTree();
       const lastFile = localStorage.getItem(LS_KEYS.lastFile);
       const flat = flattenFiles(state.tree);
+      const cliTarget = info.initial_file && flat.some((f) => f.path === info.initial_file) ? info.initial_file : null;
       const target =
+        cliTarget ||
         (lastFile && flat.some((f) => f.path === lastFile) && lastFile) ||
         findFirstMarkdownPath(state.tree);
       if (target) {

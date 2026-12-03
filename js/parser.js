@@ -428,7 +428,8 @@
             !/^(https?:|data:|blob:|\/api\/)/i.test(origHref)
           ) {
             const wsRel = resolveRelativeAssetUrl(options.docPath, origHref);
-            resolvedHref = `/api/raw?path=${encodeURIComponent(wsRel)}`;
+            const rawPrefix = (options && options.rawUrlPrefix) || '/api/raw?path=';
+            resolvedHref = `${rawPrefix}${encodeURIComponent(wsRel)}`;
           }
           const titleAttr = token.title ? ` title="${escapeHtml(token.title)}"` : '';
           return `<img class="md-image" src="${escapeHtml(resolvedHref)}" data-orig-src="${escapeHtml(origHref)}" alt="${escapeHtml(token.text || '')}"${titleAttr} loading="lazy">`;
