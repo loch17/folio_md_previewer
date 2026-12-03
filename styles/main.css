@@ -1323,13 +1323,18 @@ body.focus-mode #statusbar {
   align-items: center;
   gap: 8px;
   padding: 8px 12px;
+  border-left: 3px solid transparent;
   border-radius: 6px;
   cursor: pointer;
   font-size: 13px;
 }
-.palette-item:hover,
-.palette-item.is-selected {
+.palette-item:hover {
   background: var(--panel-hover);
+}
+.palette-item.is-selected {
+  background: color-mix(in srgb, var(--panel-accent) 18%, var(--panel-hover));
+  border-left-color: var(--panel-accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--panel-accent) 38%, transparent);
 }
 .palette-group {
   font-size: 10px;

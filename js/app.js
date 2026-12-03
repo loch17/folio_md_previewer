@@ -2140,7 +2140,7 @@ console.log('F(10) =', fibonacci(10));
     $('btn-command-palette')?.addEventListener('click', () => openCommandPalette('/'));
 
     $('pill-live')?.addEventListener('click', () => toggleLivePreview());
-    $('pill-nano')?.addEventListener('click', () => global.MdApi?.openNanoWindow(null));
+    $('btn-nano')?.addEventListener('click', () => global.MdApi?.openNanoWindow(null));
     $('pill-sync')?.addEventListener('click', () => toggleSyncScroll());
     $('pill-autosave')?.addEventListener('click', () => toggleAutosave());
     $('pill-typewriter')?.addEventListener('click', () => toggleTypewriter());
@@ -2444,13 +2444,11 @@ console.log('F(10) =', fibonacci(10));
     const badgeText = state.desktopMode
       ? '桌面独立版'
       : (state.serverMode ? '本地工作区已连接' : '离线模式');
-    ['server-mode-badge', 'settings-server-status'].forEach((id) => {
-      const badge = $(id);
-      if (badge) {
-        badge.textContent = badgeText;
-        badge.classList.toggle('is-online', state.serverMode);
-      }
-    });
+    const settingsStatus = $('settings-server-status');
+    if (settingsStatus) {
+      settingsStatus.textContent = badgeText;
+      settingsStatus.classList.toggle('is-online', state.serverMode);
+    }
 
     if (state.serverMode) {
       state.workspaceRoot = info.root || '';

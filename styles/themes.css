@@ -57,7 +57,7 @@ body[data-global-theme="claude-dark"],
   --panel-link: #7FB4E0;
   --panel-code-bg: #1F1F1F;
   --panel-surface-raised: #333333;
-  --panel-hover: #383838;
+  --panel-hover: #454545;
   --syn-comment: #93928C;
   --syn-keyword: #E08A63;
   --syn-string: #97BC80;
@@ -262,6 +262,7 @@ body[data-global-theme="claude-dark"] .settings-card,
 body[data-global-theme="claude-dark"] .modal-card,
 body[data-global-theme="claude-dark"] #find-bar {
   --panel-bg: #363636;
+  --panel-hover: #4C4C4C;
 }
 
 /* highlight.js semantic token mapping */

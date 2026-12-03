@@ -24,7 +24,6 @@
           <span id="doc-title">未命名文档.md</span>
           <span id="doc-dirty-dot" hidden title="未保存修改">●</span>
         </div>
-        <span id="server-mode-badge" class="mode-badge">离线模式</span>
       </div>
 
       <div class="toolbar-center">
@@ -41,6 +40,7 @@
           <button type="button" class="tb-btn" data-view-mode="preview" title="Typora 阅读模式">阅读</button>
           <button type="button" class="tb-btn" data-view-mode="editor" title="纯源码编辑">源码</button>
         </div>
+        <button id="btn-nano" class="tb-btn" type="button" title="打开独立 Nano 速记置顶窗 (/nano)">Nano</button>
         <button id="btn-save" class="tb-btn" type="button" title="保存 (Ctrl+S)">保存</button>
         <button id="btn-settings" class="tb-btn" type="button" title="工作台设置与主题 (Ctrl+,)">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
@@ -170,7 +170,6 @@
       <div class="status-right">
         <div id="status-mode-pills" class="status-mode-pills">
           <button type="button" id="pill-live" class="status-mode-pill" title="切换 CM6 即时渲染所见即所得 (/live)">即时渲染</button>
-          <button type="button" id="pill-nano" class="status-mode-pill" title="打开独立 Nano 速记置顶窗 (/nano)">Nano</button>
           <button type="button" id="pill-sync" class="status-mode-pill" title="切换行级同步滚动 (/sync)">同步</button>
           <button type="button" id="pill-autosave" class="status-mode-pill" title="切换自动保存 (/autosave)">自动保存</button>
           <button type="button" id="pill-typewriter" class="status-mode-pill" title="切换打字机模式 (/typewriter)">打字机</button>
