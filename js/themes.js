@@ -141,6 +141,12 @@
       globalSelect.value = state.global;
     }
 
+    document.querySelectorAll('[data-global-theme-card]').forEach((card) => {
+      const active = card.dataset.globalThemeCard === state.global;
+      card.classList.toggle('is-active', active);
+      card.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+
     document.querySelectorAll('[data-theme-select]').forEach((select) => {
       const key = select.dataset.themeSelect;
       if (state.panels[key]) {
@@ -195,6 +201,38 @@
     save();
   }
 
+  function importState(nextState) {
+    if (!nextState || typeof nextState !== 'object') return false;
+    const def = getDefaultState();
+    const mergedPanels = { ...def.panels };
+    if (nextState.panels && typeof nextState.panels === 'object') {
+      Object.keys(PANEL_ID_MAP).forEach((k) => {
+        const p = nextState.panels[k];
+        if (p && typeof p === 'object') {
+          mergedPanels[k] = {
+            preset: p.preset === 'inherit' || THEME_PRESETS[p.preset] ? p.preset : 'inherit',
+            bg: typeof p.bg === 'string' ? p.bg : '',
+            fg: typeof p.fg === 'string' ? p.fg : '',
+          };
+        }
+      });
+    }
+    const typoIn = nextState.typography && typeof nextState.typography === 'object' ? nextState.typography : {};
+    state = {
+      global: THEME_PRESETS[nextState.global] ? nextState.global : def.global,
+      panels: mergedPanels,
+      typography: {
+        fontFamily: FONT_STACKS[typoIn.fontFamily] ? typoIn.fontFamily : def.typography.fontFamily,
+        fontSize: Number(typoIn.fontSize) || def.typography.fontSize,
+        lineHeight: Number(typoIn.lineHeight) || def.typography.lineHeight,
+        readingWidth: Number(typoIn.readingWidth) || def.typography.readingWidth,
+      },
+    };
+    apply();
+    save();
+    return true;
+  }
+
   function bindEvents(onChange) {
     onThemeChangeCallback = onChange || null;
     load();
@@ -205,21 +243,13 @@
       globalSelect.addEventListener('change', (e) => setGlobalTheme(e.target.value));
     }
 
-    const drawer = document.getElementById('theme-drawer');
-    const btnStudio = document.getElementById('btn-theme-studio');
-    const btnClose = document.getElementById('btn-close-theme');
-    const btnReset = document.getElementById('btn-reset-themes');
+    document.querySelectorAll('[data-global-theme-card]').forEach((card) => {
+      card.addEventListener('click', () => {
+        setGlobalTheme(card.dataset.globalThemeCard);
+      });
+    });
 
-    if (btnStudio && drawer) {
-      btnStudio.addEventListener('click', () => {
-        drawer.hidden = !drawer.hidden;
-      });
-    }
-    if (btnClose && drawer) {
-      btnClose.addEventListener('click', () => {
-        drawer.hidden = true;
-      });
-    }
+    const btnReset = document.getElementById('btn-reset-themes');
     if (btnReset) {
       btnReset.addEventListener('click', () => {
         resetAll();
@@ -311,6 +341,7 @@
     bindEvents,
     setGlobalTheme,
     resetAll,
+    importState,
     isPreviewDark,
     getState: () => state,
   };

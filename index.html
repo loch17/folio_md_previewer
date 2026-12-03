@@ -28,38 +28,26 @@
       </div>
 
       <div class="toolbar-center">
+        <button id="btn-command-palette" class="cmd-trigger" type="button" title="斜杠命令与快速搜索 (/ 或 Ctrl+K)">
+          <span class="cmd-trigger-slash">/</span>
+          <span class="cmd-trigger-placeholder">输入 /命令 或搜索文件…</span>
+          <kbd class="cmd-trigger-kbd">Ctrl+K</kbd>
+        </button>
+      </div>
+
+      <div class="toolbar-right">
         <div class="segmented" role="group" aria-label="视图模式">
           <button type="button" class="tb-btn is-active" data-view-mode="split" title="双栏对比">双栏</button>
           <button type="button" class="tb-btn" data-view-mode="preview" title="Typora 阅读模式">阅读</button>
           <button type="button" class="tb-btn" data-view-mode="editor" title="纯源码编辑">源码</button>
         </div>
-        <button id="btn-sync-scroll" class="tb-btn" type="button" title="行级双向同步滚动">同步</button>
-        <button id="btn-typewriter" class="tb-btn" type="button" title="打字机居中模式">打字机</button>
-        <button id="btn-focus-mode" class="tb-btn" type="button" title="专注模式">专注</button>
-        <button id="btn-command-palette" class="tb-btn" type="button" title="命令面板 (Ctrl+P)">命令 ⌘P</button>
-      </div>
-
-      <div class="toolbar-right">
         <button id="btn-save" class="tb-btn" type="button" title="保存 (Ctrl+S)">保存</button>
-        <button id="btn-autosave" class="tb-btn" type="button" title="自动保存开关">自动</button>
-        <button id="btn-open-file" class="tb-btn" type="button" title="打开本地文件">打开</button>
+        <button id="btn-settings" class="tb-btn" type="button" title="工作台设置与主题 (Ctrl+,)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>设置</span>
+        </button>
         <input id="file-input" type="file" accept=".md,.markdown,.mdx,.txt" hidden>
-        <button id="btn-sample" class="tb-btn" type="button" title="载入功能示例文档">示例</button>
-
-        <select id="select-global-theme" class="tb-select" title="全局主题">
-          <option value="claude-light">Claude Light</option>
-          <option value="claude-dark">Claude Dark Dimmed</option>
-          <option value="light">经典浅色</option>
-          <option value="dark">夜间暗夜</option>
-          <option value="sepia">护眼暖纸</option>
-          <option value="forest">极客墨绿</option>
-          <option value="ocean">深海蓝调</option>
-        </select>
-
-        <button id="btn-theme-studio" class="tb-btn" type="button" title="分板块配色与排版工作室">配色</button>
-        <button id="btn-export-html" class="tb-btn" type="button" title="导出独立 HTML">HTML</button>
-        <button id="btn-export-md" class="tb-btn" type="button" title="下载 .md 源文件">MD</button>
-        <button id="btn-print-pdf" class="tb-btn" type="button" title="打印 / 导出 PDF">PDF</button>
+        <input id="config-file-input" type="file" accept=".json,application/json" hidden>
       </div>
     </header>
 
@@ -176,136 +164,449 @@
     <footer id="statusbar" data-panel-theme="inherit">
       <div class="status-left">
         <span id="word-count">0 词 · 0 字 · 0 行</span>
+        <span class="status-tip">按 <kbd>/</kbd> 或 <kbd>Ctrl+K</kbd> 唤起命令</span>
       </div>
       <div class="status-right">
+        <div id="status-mode-pills" class="status-mode-pills">
+          <button type="button" id="pill-sync" class="status-mode-pill" title="切换行级同步滚动 (/sync)">同步</button>
+          <button type="button" id="pill-autosave" class="status-mode-pill" title="切换自动保存 (/autosave)">自动保存</button>
+          <button type="button" id="pill-typewriter" class="status-mode-pill" title="切换打字机模式 (/typewriter)">打字机</button>
+          <button type="button" id="pill-focus" class="status-mode-pill" title="切换专注模式 (/focus)">专注</button>
+        </div>
         <span id="cursor-pos">Ln 1, Col 1</span>
         <span>UTF-8 · Markdown (GFM + KaTeX + Mermaid)</span>
       </div>
     </footer>
   </div>
 
-  <!-- Theme & Typography Studio Drawer -->
-  <aside id="theme-drawer" hidden>
-    <div class="drawer-header">
-      <h3>板块配色与排版工作室</h3>
-      <div class="drawer-actions">
-        <button id="btn-reset-themes" class="mini-btn" type="button">重置全部</button>
-        <button id="btn-close-theme" class="mini-btn" type="button">关闭</button>
+  <!-- Full GUI Settings Modal -->
+  <div id="settings-modal" class="modal-backdrop" hidden>
+    <div class="settings-card" role="dialog" aria-modal="true" aria-labelledby="settings-pane-title">
+      <nav class="settings-nav" aria-label="设置分类">
+        <div class="settings-nav-header">
+          <span class="settings-brand">工作台配置</span>
+          <span class="settings-sub">GUI Settings</span>
+        </div>
+        <div class="settings-nav-list">
+          <button type="button" class="settings-nav-btn is-active" data-settings-tab="general">常规与工作区</button>
+          <button type="button" class="settings-nav-btn" data-settings-tab="editor">编辑器与写作</button>
+          <button type="button" class="settings-nav-btn" data-settings-tab="typography">阅读与排版</button>
+          <button type="button" class="settings-nav-btn" data-settings-tab="themes">主题与板块配色</button>
+          <button type="button" class="settings-nav-btn" data-settings-tab="shortcuts">快捷命令与键位</button>
+        </div>
+      </nav>
+
+      <div class="settings-main">
+        <header class="settings-header">
+          <h3 id="settings-pane-title">常规与工作区</h3>
+          <button id="btn-close-settings" class="mini-btn" type="button" title="关闭 (Esc)">✕</button>
+        </header>
+
+        <div class="settings-content">
+          <!-- Tab 1: General & Workspace -->
+          <section id="settings-pane-general" class="settings-pane">
+            <div class="setting-section">
+              <div class="setting-section-title">工作区与连接</div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">本地文件服务状态</div>
+                  <div class="setting-desc">运行 <code>server.py</code> 后支持目录树直连、原子保存与贴图自动存盘</div>
+                </div>
+                <span id="settings-server-status" class="mode-badge">离线模式</span>
+              </div>
+              <div class="setting-row setting-row-col">
+                <div class="setting-info">
+                  <div class="setting-label">工作区根目录</div>
+                  <div class="setting-desc">切换当前服务浏览的本地文件夹绝对路径（支持 <code>/workspace &lt;path&gt;</code>）</div>
+                </div>
+                <div class="setting-input-group">
+                  <input id="settings-workspace-input" type="text" placeholder="例如 E:\EdgeAI_Learning">
+                  <button id="btn-settings-switch-workspace" class="tb-btn" type="button">切换工作区</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="setting-section">
+              <div class="setting-section-title">文档与保存</div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">默认视图模式</div>
+                  <div class="setting-desc">新开会话或重置布局时的默认显示模式</div>
+                </div>
+                <select id="setting-default-view" class="tb-select">
+                  <option value="split">双栏对比 (Split)</option>
+                  <option value="preview">纯阅读 (Preview)</option>
+                  <option value="editor">纯源码 (Editor)</option>
+                </select>
+              </div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">自动保存</div>
+                  <div class="setting-desc">停止输入后自动写入磁盘（需连接 <code>server.py</code>）</div>
+                </div>
+                <label class="toggle-switch">
+                  <input id="setting-autosave" type="checkbox">
+                  <span class="toggle-slider"></span>
+                </label>
+              </div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">自动保存延迟</div>
+                  <div class="setting-desc">停顿多久后触发自动写盘</div>
+                </div>
+                <select id="setting-autosave-delay" class="tb-select">
+                  <option value="800">800 ms</option>
+                  <option value="1500">1500 ms</option>
+                  <option value="3000">3000 ms</option>
+                  <option value="5000">5000 ms</option>
+                </select>
+              </div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">外部修改自动重载</div>
+                  <div class="setting-desc">当文档无未保存修改且磁盘文件变化时自动刷新内容</div>
+                </div>
+                <label class="toggle-switch">
+                  <input id="setting-auto-reload" type="checkbox">
+                  <span class="toggle-slider"></span>
+                </label>
+              </div>
+            </div>
+
+            <div class="setting-section">
+              <div class="setting-section-title">文件导入与导出</div>
+              <div class="setting-actions-grid">
+                <button id="btn-settings-open-file" class="tb-btn" type="button">打开本机文件 (/open)</button>
+                <button id="btn-settings-sample" class="tb-btn" type="button">载入示例文档 (/sample)</button>
+                <button id="btn-settings-export-html" class="tb-btn" type="button">导出 HTML (/export html)</button>
+                <button id="btn-settings-export-md" class="tb-btn" type="button">导出 .md (/export md)</button>
+                <button id="btn-settings-print-pdf" class="tb-btn" type="button">打印 / PDF (/export pdf)</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Tab 2: Editor & Writing -->
+          <section id="settings-pane-editor" class="settings-pane" hidden>
+            <div class="setting-section">
+              <div class="setting-section-title">写作体验模式</div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">行级双向同步滚动</div>
+                  <div class="setting-desc">按行锚点映射，双栏模式下编辑区与预览区自动对齐</div>
+                </div>
+                <label class="toggle-switch">
+                  <input id="setting-sync-scroll" type="checkbox">
+                  <span class="toggle-slider"></span>
+                </label>
+              </div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">打字机居中模式</div>
+                  <div class="setting-desc">输入时自动保持光标处于编辑视口中部</div>
+                </div>
+                <label class="toggle-switch">
+                  <input id="setting-typewriter" type="checkbox">
+                  <span class="toggle-slider"></span>
+                </label>
+              </div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">专注模式</div>
+                  <div class="setting-desc">隐藏侧边栏、格式栏与状态栏，沉浸写作</div>
+                </div>
+                <label class="toggle-switch">
+                  <input id="setting-focus-mode" type="checkbox">
+                  <span class="toggle-slider"></span>
+                </label>
+              </div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">显示格式快捷栏</div>
+                  <div class="setting-desc">在源码编辑区顶部显示加粗、标题、表格、公式等快捷按钮</div>
+                </div>
+                <label class="toggle-switch">
+                  <input id="setting-format-bar" type="checkbox">
+                  <span class="toggle-slider"></span>
+                </label>
+              </div>
+            </div>
+
+            <div class="setting-section">
+              <div class="setting-section-title">源码行为与字体</div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">编辑器字号</div>
+                  <div class="setting-desc">调整左侧源码区等宽字体的大小</div>
+                </div>
+                <div class="setting-range-wrap">
+                  <input id="setting-editor-font-size" type="range" min="12" max="20" step="1" value="14">
+                  <span id="setting-editor-font-size-val" class="range-val">14px</span>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">Tab 缩进宽度</div>
+                  <div class="setting-desc">按 Tab / Shift+Tab 缩进时插入或移除的空格数</div>
+                </div>
+                <select id="setting-tab-size" class="tb-select">
+                  <option value="2">2 空格</option>
+                  <option value="4">4 空格</option>
+                </select>
+              </div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">括号与引号自动成对</div>
+                  <div class="setting-desc">输入 <code>(</code> <code>[</code> <code>{</code> <code>`</code> <code>"</code> 时自动补全闭合符号</div>
+                </div>
+                <label class="toggle-switch">
+                  <input id="setting-auto-pair" type="checkbox">
+                  <span class="toggle-slider"></span>
+                </label>
+              </div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">智能列表回车续行</div>
+                  <div class="setting-desc">在无序列表、有序列表、任务清单与引用块中按 Enter 自动续写前缀</div>
+                </div>
+                <label class="toggle-switch">
+                  <input id="setting-smart-enter" type="checkbox">
+                  <span class="toggle-slider"></span>
+                </label>
+              </div>
+            </div>
+          </section>
+
+          <!-- Tab 3: Reading & Typography -->
+          <section id="settings-pane-typography" class="settings-pane" hidden>
+            <div class="setting-section">
+              <div class="setting-section-title">预览区排版参数</div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">字体风格</div>
+                  <div class="setting-desc">切换阅读区的正文字体族</div>
+                </div>
+                <select id="typo-font" class="tb-select">
+                  <option value="sans">现代无衬线 (Sans)</option>
+                  <option value="serif">书卷衬线 (Serif)</option>
+                  <option value="mono">等宽极客 (Mono)</option>
+                </select>
+              </div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">正文字号</div>
+                  <div class="setting-desc">影响右侧 Markdown 渲染区文字基准大小</div>
+                </div>
+                <div class="setting-range-wrap">
+                  <input id="typo-size" type="range" min="13" max="22" step="1" value="16">
+                  <span id="typo-size-val" class="range-val">16px</span>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">正文行高</div>
+                  <div class="setting-desc">建议中文阅读保持 1.65 – 1.85</div>
+                </div>
+                <div class="setting-range-wrap">
+                  <input id="typo-lineheight" type="range" min="1.4" max="2.1" step="0.05" value="1.75">
+                  <span id="typo-lineheight-val" class="range-val">1.75</span>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">阅读最大栏宽</div>
+                  <div class="setting-desc">纯阅读模式下正文内容居中约束宽度</div>
+                </div>
+                <div class="setting-range-wrap">
+                  <input id="typo-width" type="range" min="640" max="1120" step="20" value="820">
+                  <span id="typo-width-val" class="range-val">820px</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="setting-section">
+              <div class="setting-section-title">实时排版效果预览</div>
+              <div class="typo-preview-box">
+                <div class="typo-preview-h">Markdown 排版实时预览</div>
+                <p class="typo-preview-p">这是一段示例正文，用于实时预览当前的字体风格、字号与行高。包含行内代码 <code>const ratio = 1.75;</code> 与清晰舒适的字符间距，方便在双栏或纯阅读模式下长期写作。</p>
+              </div>
+            </div>
+          </section>
+
+          <!-- Tab 4: Themes & Per-Module Colors -->
+          <section id="settings-pane-themes" class="settings-pane" hidden>
+            <div class="setting-section">
+              <div class="setting-section-header">
+                <div class="setting-section-title">全局主题预设</div>
+                <button id="btn-reset-themes" class="mini-btn" type="button">重置全部配色</button>
+              </div>
+              <div class="theme-swatch-grid">
+                <button type="button" class="theme-swatch-card" data-global-theme-card="claude-light">
+                  <span class="swatch-dots"><i style="background:#FAF9F5"></i><i style="background:#B8471D"></i><i style="background:#141413"></i></span>
+                  <span class="swatch-name">Claude Light</span>
+                </button>
+                <button type="button" class="theme-swatch-card" data-global-theme-card="claude-dark">
+                  <span class="swatch-dots"><i style="background:#262626"></i><i style="background:#E08A63"></i><i style="background:#F0EFEA"></i></span>
+                  <span class="swatch-name">Claude Dark Dimmed</span>
+                </button>
+                <button type="button" class="theme-swatch-card" data-global-theme-card="light">
+                  <span class="swatch-dots"><i style="background:#FFFFFF"></i><i style="background:#0969DA"></i><i style="background:#24292F"></i></span>
+                  <span class="swatch-name">经典浅色</span>
+                </button>
+                <button type="button" class="theme-swatch-card" data-global-theme-card="dark">
+                  <span class="swatch-dots"><i style="background:#1E1E1E"></i><i style="background:#4EC9B0"></i><i style="background:#D4D4D4"></i></span>
+                  <span class="swatch-name">夜间暗夜</span>
+                </button>
+                <button type="button" class="theme-swatch-card" data-global-theme-card="sepia">
+                  <span class="swatch-dots"><i style="background:#FDF6E3"></i><i style="background:#B58900"></i><i style="background:#5B4636"></i></span>
+                  <span class="swatch-name">护眼暖纸</span>
+                </button>
+                <button type="button" class="theme-swatch-card" data-global-theme-card="forest">
+                  <span class="swatch-dots"><i style="background:#1B2B24"></i><i style="background:#6FCF97"></i><i style="background:#DCE8E0"></i></span>
+                  <span class="swatch-name">极客墨绿</span>
+                </button>
+                <button type="button" class="theme-swatch-card" data-global-theme-card="ocean">
+                  <span class="swatch-dots"><i style="background:#0D2B38"></i><i style="background:#38BDF8"></i><i style="background:#E0FBFC"></i></span>
+                  <span class="swatch-name">深海蓝调</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="setting-section">
+              <div class="setting-section-title">分板块独立配色</div>
+              <div class="module-theme-matrix">
+                <div class="panel-control-group">
+                  <label>顶部工具栏 (Toolbar)</label>
+                  <div class="panel-control-row">
+                    <select data-theme-select="toolbar">
+                      <option value="inherit">跟随全局</option>
+                      <option value="claude-light">Claude Light</option>
+                      <option value="claude-dark">Claude Dark Dimmed</option>
+                      <option value="light">经典浅色</option>
+                      <option value="dark">夜间暗夜</option>
+                      <option value="sepia">护眼暖纸</option>
+                      <option value="forest">极客墨绿</option>
+                      <option value="ocean">深海蓝调</option>
+                    </select>
+                    <input type="color" data-color-bg="toolbar" title="自定义背景色">
+                    <input type="color" data-color-fg="toolbar" title="自定义文字色">
+                    <button type="button" class="mini-btn" data-color-clear="toolbar">清除</button>
+                  </div>
+                </div>
+
+                <div class="panel-control-group">
+                  <label>左侧边栏 (Files &amp; Outline)</label>
+                  <div class="panel-control-row">
+                    <select data-theme-select="toc">
+                      <option value="inherit">跟随全局</option>
+                      <option value="claude-light">Claude Light</option>
+                      <option value="claude-dark">Claude Dark Dimmed</option>
+                      <option value="light">经典浅色</option>
+                      <option value="dark">夜间暗夜</option>
+                      <option value="sepia">护眼暖纸</option>
+                      <option value="forest">极客墨绿</option>
+                      <option value="ocean">深海蓝调</option>
+                    </select>
+                    <input type="color" data-color-bg="toc" title="自定义背景色">
+                    <input type="color" data-color-fg="toc" title="自定义文字色">
+                    <button type="button" class="mini-btn" data-color-clear="toc">清除</button>
+                  </div>
+                </div>
+
+                <div class="panel-control-group">
+                  <label>源码编辑区 (Editor)</label>
+                  <div class="panel-control-row">
+                    <select data-theme-select="editor">
+                      <option value="inherit">跟随全局</option>
+                      <option value="claude-light">Claude Light</option>
+                      <option value="claude-dark">Claude Dark Dimmed</option>
+                      <option value="light">经典浅色</option>
+                      <option value="dark">夜间暗夜</option>
+                      <option value="sepia">护眼暖纸</option>
+                      <option value="forest">极客墨绿</option>
+                      <option value="ocean">深海蓝调</option>
+                    </select>
+                    <input type="color" data-color-bg="editor" title="自定义背景色">
+                    <input type="color" data-color-fg="editor" title="自定义文字色">
+                    <button type="button" class="mini-btn" data-color-clear="editor">清除</button>
+                  </div>
+                </div>
+
+                <div class="panel-control-group">
+                  <label>渲染预览区 (Preview)</label>
+                  <div class="panel-control-row">
+                    <select data-theme-select="preview">
+                      <option value="inherit">跟随全局</option>
+                      <option value="claude-light">Claude Light</option>
+                      <option value="claude-dark">Claude Dark Dimmed</option>
+                      <option value="light">经典浅色</option>
+                      <option value="dark">夜间暗夜</option>
+                      <option value="sepia">护眼暖纸</option>
+                      <option value="forest">极客墨绿</option>
+                      <option value="ocean">深海蓝调</option>
+                    </select>
+                    <input type="color" data-color-bg="preview" title="自定义背景色">
+                    <input type="color" data-color-fg="preview" title="自定义文字色">
+                    <button type="button" class="mini-btn" data-color-clear="preview">清除</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Tab 5: Slash Commands & Shortcuts -->
+          <section id="settings-pane-shortcuts" class="settings-pane" hidden>
+            <div class="setting-section">
+              <div class="setting-section-header">
+                <div class="setting-section-title">斜杠命令速查 (/command)</div>
+                <input id="settings-cmd-filter" class="settings-filter-input" type="search" placeholder="筛选命令...">
+              </div>
+              <div id="settings-cmd-list" class="cmd-ref-list"></div>
+            </div>
+
+            <div class="setting-section">
+              <div class="setting-section-title">常用快捷键</div>
+              <div class="shortcut-grid">
+                <div class="shortcut-item"><span>打开斜杠命令面板</span><kbd>/</kbd> / <kbd>Ctrl+K</kbd></div>
+                <div class="shortcut-item"><span>快速跳转文件与命令</span><kbd>Ctrl+P</kbd></div>
+                <div class="shortcut-item"><span>打开工作台设置</span><kbd>Ctrl+,</kbd></div>
+                <div class="shortcut-item"><span>保存当前文档</span><kbd>Ctrl+S</kbd></div>
+                <div class="shortcut-item"><span>折叠 / 展开侧边栏</span><kbd>Ctrl+\</kbd></div>
+                <div class="shortcut-item"><span>查找 / 替换</span><kbd>Ctrl+F</kbd> / <kbd>Ctrl+H</kbd></div>
+                <div class="shortcut-item"><span>加粗 / 斜体 / 行内代码</span><kbd>Ctrl+B</kbd> / <kbd>I</kbd> / <kbd>E</kbd></div>
+                <div class="shortcut-item"><span>段落反跳源码行</span><kbd>双击预览段落</kbd></div>
+              </div>
+            </div>
+
+            <div class="setting-section">
+              <div class="setting-section-title">配置备份与恢复</div>
+              <div class="setting-actions-grid">
+                <button id="btn-export-config" class="tb-btn" type="button">导出配置 JSON</button>
+                <button id="btn-import-config" class="tb-btn" type="button">导入配置 JSON</button>
+                <button id="btn-reset-all-settings" class="tb-btn" type="button">恢复全部默认</button>
+              </div>
+            </div>
+          </section>
+        </div>
       </div>
     </div>
-    <div class="drawer-content">
-      <div class="drawer-section-title">分板块独立配色</div>
+  </div>
 
-      <div class="panel-control-group">
-        <label>顶部工具栏 (Toolbar)</label>
-        <div class="panel-control-row">
-          <select data-theme-select="toolbar">
-            <option value="inherit">跟随全局</option>
-            <option value="claude-light">Claude Light</option>
-            <option value="claude-dark">Claude Dark Dimmed</option>
-            <option value="light">经典浅色</option>
-            <option value="dark">夜间暗夜</option>
-            <option value="sepia">护眼暖纸</option>
-            <option value="forest">极客墨绿</option>
-            <option value="ocean">深海蓝调</option>
-          </select>
-          <input type="color" data-color-bg="toolbar" title="自定义背景色">
-          <input type="color" data-color-fg="toolbar" title="自定义文字色">
-          <button type="button" class="mini-btn" data-color-clear="toolbar">清除</button>
-        </div>
-      </div>
-
-      <div class="panel-control-group">
-        <label>左侧边栏 (Files & Outline)</label>
-        <div class="panel-control-row">
-          <select data-theme-select="toc">
-            <option value="inherit">跟随全局</option>
-            <option value="claude-light">Claude Light</option>
-            <option value="claude-dark">Claude Dark Dimmed</option>
-            <option value="light">经典浅色</option>
-            <option value="dark">夜间暗夜</option>
-            <option value="sepia">护眼暖纸</option>
-            <option value="forest">极客墨绿</option>
-            <option value="ocean">深海蓝调</option>
-          </select>
-          <input type="color" data-color-bg="toc" title="自定义背景色">
-          <input type="color" data-color-fg="toc" title="自定义文字色">
-          <button type="button" class="mini-btn" data-color-clear="toc">清除</button>
-        </div>
-      </div>
-
-      <div class="panel-control-group">
-        <label>源码编辑区 (Editor)</label>
-        <div class="panel-control-row">
-          <select data-theme-select="editor">
-            <option value="inherit">跟随全局</option>
-            <option value="claude-light">Claude Light</option>
-            <option value="claude-dark">Claude Dark Dimmed</option>
-            <option value="light">经典浅色</option>
-            <option value="dark">夜间暗夜</option>
-            <option value="sepia">护眼暖纸</option>
-            <option value="forest">极客墨绿</option>
-            <option value="ocean">深海蓝调</option>
-          </select>
-          <input type="color" data-color-bg="editor" title="自定义背景色">
-          <input type="color" data-color-fg="editor" title="自定义文字色">
-          <button type="button" class="mini-btn" data-color-clear="editor">清除</button>
-        </div>
-      </div>
-
-      <div class="panel-control-group">
-        <label>渲染预览区 (Preview)</label>
-        <div class="panel-control-row">
-          <select data-theme-select="preview">
-            <option value="inherit">跟随全局</option>
-            <option value="claude-light">Claude Light</option>
-            <option value="claude-dark">Claude Dark Dimmed</option>
-            <option value="light">经典浅色</option>
-            <option value="dark">夜间暗夜</option>
-            <option value="sepia">护眼暖纸</option>
-            <option value="forest">极客墨绿</option>
-            <option value="ocean">深海蓝调</option>
-          </select>
-          <input type="color" data-color-bg="preview" title="自定义背景色">
-          <input type="color" data-color-fg="preview" title="自定义文字色">
-          <button type="button" class="mini-btn" data-color-clear="preview">清除</button>
-        </div>
-      </div>
-
-      <div class="drawer-section-title">阅读排版设置</div>
-      <div class="typo-group">
-        <div class="typo-row">
-          <span>字体风格</span>
-          <select id="typo-font">
-            <option value="sans">现代无衬线 (Sans)</option>
-            <option value="serif">书卷衬线 (Serif)</option>
-            <option value="mono">等宽极客 (Mono)</option>
-          </select>
-        </div>
-        <div class="typo-row">
-          <span>字号</span>
-          <input id="typo-size" type="range" min="13" max="22" step="1" value="16">
-          <span id="typo-size-val">16px</span>
-        </div>
-        <div class="typo-row">
-          <span>行高</span>
-          <input id="typo-lineheight" type="range" min="1.4" max="2.1" step="0.05" value="1.75">
-          <span id="typo-lineheight-val">1.75</span>
-        </div>
-        <div class="typo-row">
-          <span>阅读宽度</span>
-          <input id="typo-width" type="range" min="640" max="1120" step="20" value="820">
-          <span id="typo-width-val">820px</span>
-        </div>
-      </div>
-    </div>
-  </aside>
-
-  <!-- Command Palette Modal -->
+  <!-- Slash Command & Quick File Palette Modal -->
   <div id="command-palette" class="modal-backdrop" hidden>
-    <div class="modal-card">
-      <input id="palette-input" type="text" placeholder="输入文件名或命令关键词 (视图 / 主题 / 导出)...">
+    <div class="modal-card palette-card">
+      <div class="palette-input-wrap">
+        <span id="palette-mode-badge" class="palette-prompt-icon">/</span>
+        <input id="palette-input" type="text" autocomplete="off" spellcheck="false" placeholder="输入 /command 执行命令，或直接输入文件名跳转…">
+        <button id="btn-palette-clear" class="mini-btn" type="button" title="清空" hidden>✕</button>
+      </div>
+      <div id="palette-hint-bar" class="palette-hint-bar"></div>
       <ul id="palette-list"></ul>
+      <div class="palette-footer">
+        <span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
+        <span><kbd>Tab</kbd> 补全</span>
+        <span><kbd>Enter</kbd> 执行</span>
+        <span><kbd>Esc</kbd> 关闭</span>
+      </div>
     </div>
   </div>
 

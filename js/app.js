@@ -16,7 +16,7 @@ tags: [Markdown, Typora-Grade, Offline-First]
 欢迎使用重构后的 **Markdown Work**——一套集本地工作区管理、双栏源码/阅读视图、数学公式、流程图与分板块独立配色于一体的 Typora 级本地 Markdown 写作与预览工作台。
 
 > [!TIP]
-> 按 \`Ctrl+P\`（或 \`Ctrl+K\`）打开**命令面板**，可秒速切换文件、主题、阅读/双栏视图、打字机模式或导出成品。
+> 按 \`/\` 或 \`Ctrl+K\` 打开**斜杠命令面板**（如 \`/theme claude-dark\`、\`/split\`、\`/export pdf\`），按 \`Ctrl+,\` 打开**完整 GUI 配置页**，按 \`Ctrl+P\` 快速跳转文件。
 
 ## 1. 数学公式与排版（KaTeX）
 
@@ -57,13 +57,15 @@ console.log('F(10) =', fibonacci(10));
 
 - [x] 本地目录树直连与原子保存（\`Ctrl+S\`）
 - [x] LaTeX 数学公式 + Mermaid 图表 + 代码高亮
-- [ ] 在右上角「配色」抽屉混搭各板块主题
+- [ ] 按 \`Ctrl+,\` 打开设置页，在「主题与板块配色」混搭各板块主题
 - [ ] 双击右侧任意段落反跳左侧对应源码行
 
 | 快捷键 | 功能说明 | 适用范围 |
 | :--- | :--- | :--- |
+| \`/\` 或 \`Ctrl+K\` | 打开斜杠命令面板 (\`/command\`) | 全局 |
+| \`Ctrl+P\` | 快速跳转工作区文件与命令 | 全局 |
+| \`Ctrl+,\` | 打开工作台 GUI 设置页 | 全局 |
 | \`Ctrl+S\` | 保存当前文档到磁盘 | 本地服务模式 |
-| \`Ctrl+P\` | 打开命令面板 / 快速跳文件 | 全局 |
 | \`Ctrl+F\` / \`Ctrl+H\` | 编辑器内查找与替换 | 编辑区 |
 | \`Ctrl+B\` / \`Ctrl+I\` | 加粗 / 斜体 | 编辑区 |
 
@@ -76,6 +78,40 @@ console.log('F(10) =', fibonacci(10));
     lastFile: 'md_work_last_file_v2',
     layout: 'md_work_layout_v2',
     autosave: 'md_work_autosave_v2',
+    settings: 'md_work_settings_v1',
+  };
+
+  const DEFAULT_SETTINGS = {
+    defaultViewMode: 'split',
+    autosave: false,
+    autosaveDelay: 1500,
+    autoReloadExternal: true,
+    syncScroll: true,
+    typewriter: false,
+    focusMode: false,
+    showFormatBar: true,
+    editorFontSize: 14,
+    tabSize: 2,
+    autoPair: true,
+    smartEnter: true,
+  };
+
+  const THEME_META = [
+    { id: 'claude-light', label: 'Claude Light（官方浅色）' },
+    { id: 'claude-dark', label: 'Claude Dark Dimmed（官方暗灰）' },
+    { id: 'light', label: '经典浅色 (Light)' },
+    { id: 'dark', label: '夜间暗夜 (Dark)' },
+    { id: 'sepia', label: '护眼暖纸 (Sepia)' },
+    { id: 'forest', label: '极客墨绿 (Forest)' },
+    { id: 'ocean', label: '深海蓝调 (Ocean)' },
+  ];
+
+  const SETTINGS_TABS = {
+    general: '常规与工作区',
+    editor: '编辑器与写作',
+    typography: '阅读与排版',
+    themes: '主题与板块配色',
+    shortcuts: '快捷命令与键位',
   };
 
   const state = {
@@ -91,6 +127,8 @@ console.log('F(10) =', fibonacci(10));
     sidebarCollapsed: false,
     syncScroll: true,
     focusMode: false,
+    settingsTab: 'general',
+    settings: { ...DEFAULT_SETTINGS },
     tree: [],
     collapsedDirs: new Set(),
     activeHeadings: [],
@@ -129,20 +167,122 @@ console.log('F(10) =', fibonacci(10));
     }, duration);
   }
 
+  function loadSettings() {
+    let loaded = null;
+    try {
+      const raw = localStorage.getItem(LS_KEYS.settings);
+      if (raw) {
+        loaded = JSON.parse(raw);
+      } else {
+        const legacyAutosave = localStorage.getItem(LS_KEYS.autosave) === '1';
+        loaded = { autosave: legacyAutosave };
+      }
+    } catch (_) {
+      loaded = {};
+    }
+    const merged = { ...DEFAULT_SETTINGS, ...(loaded && typeof loaded === 'object' ? loaded : {}) };
+    merged.defaultViewMode = ['split', 'preview', 'editor'].includes(merged.defaultViewMode) ? merged.defaultViewMode : 'split';
+    merged.autosave = Boolean(merged.autosave);
+    merged.autosaveDelay = Math.max(500, Math.min(10000, Number(merged.autosaveDelay) || 1500));
+    merged.autoReloadExternal = merged.autoReloadExternal !== false;
+    merged.syncScroll = merged.syncScroll !== false;
+    merged.typewriter = Boolean(merged.typewriter);
+    merged.focusMode = Boolean(merged.focusMode);
+    merged.showFormatBar = merged.showFormatBar !== false;
+    merged.editorFontSize = Math.max(12, Math.min(20, Number(merged.editorFontSize) || 14));
+    merged.tabSize = Number(merged.tabSize) === 4 ? 4 : 2;
+    merged.autoPair = merged.autoPair !== false;
+    merged.smartEnter = merged.smartEnter !== false;
+
+    state.settings = merged;
+    state.autosave = merged.autosave;
+    state.syncScroll = merged.syncScroll;
+    state.focusMode = merged.focusMode;
+    state.viewMode = merged.defaultViewMode;
+  }
+
+  function saveSettings() {
+    try {
+      localStorage.setItem(LS_KEYS.settings, JSON.stringify(state.settings));
+      localStorage.setItem(LS_KEYS.autosave, state.settings.autosave ? '1' : '0');
+    } catch (_) {
+      // ignore
+    }
+  }
+
+  function syncSettingsUi() {
+    const s = state.settings;
+    const setChecked = (id, val) => { const el = $(id); if (el) el.checked = Boolean(val); };
+    const setValue = (id, val) => { const el = $(id); if (el) el.value = String(val); };
+
+    setValue('setting-default-view', s.defaultViewMode);
+    setChecked('setting-autosave', s.autosave);
+    setValue('setting-autosave-delay', s.autosaveDelay);
+    setChecked('setting-auto-reload', s.autoReloadExternal);
+    setChecked('setting-sync-scroll', s.syncScroll);
+    setChecked('setting-typewriter', s.typewriter);
+    setChecked('setting-focus-mode', s.focusMode);
+    setChecked('setting-format-bar', s.showFormatBar);
+    setValue('setting-editor-font-size', s.editorFontSize);
+    const fontSizeVal = $('setting-editor-font-size-val');
+    if (fontSizeVal) fontSizeVal.textContent = `${s.editorFontSize}px`;
+    setValue('setting-tab-size', s.tabSize);
+    setChecked('setting-auto-pair', s.autoPair);
+    setChecked('setting-smart-enter', s.smartEnter);
+
+    $('pill-sync')?.classList.toggle('is-active', state.syncScroll);
+    $('pill-autosave')?.classList.toggle('is-active', state.autosave);
+    $('pill-typewriter')?.classList.toggle('is-active', s.typewriter);
+    $('pill-focus')?.classList.toggle('is-active', state.focusMode);
+  }
+
+  function applySettings() {
+    const s = state.settings;
+    state.autosave = Boolean(s.autosave);
+    state.syncScroll = Boolean(s.syncScroll);
+    state.focusMode = Boolean(s.focusMode);
+
+    document.documentElement.style.setProperty('--editor-font-size', `${s.editorFontSize}px`);
+    const fmtBar = document.querySelector('.format-bar');
+    if (fmtBar) fmtBar.hidden = !s.showFormatBar;
+
+    document.body.classList.toggle('focus-mode', state.focusMode);
+
+    if (editorCtrl) {
+      editorCtrl.setTypewriter(s.typewriter);
+      editorCtrl.setOptions({
+        tabSize: s.tabSize,
+        autoPair: s.autoPair,
+        smartEnter: s.smartEnter,
+      });
+    }
+
+    syncSettingsUi();
+    scheduleAnchorRebuild();
+  }
+
+  function syncWorkspaceInputs() {
+    const ws1 = $('workspace-path-input');
+    const ws2 = $('settings-workspace-input');
+    if (ws1) ws1.value = state.workspaceRoot;
+    if (ws2) ws2.value = state.workspaceRoot;
+  }
+
   function loadLayoutPrefs() {
+    loadSettings();
     try {
       const raw = localStorage.getItem(LS_KEYS.layout);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed.sidebarWidth) state.layout.sidebarWidth = Math.max(180, Math.min(440, Number(parsed.sidebarWidth)));
         if (parsed.splitRatio) state.layout.splitRatio = Math.max(0.25, Math.min(0.75, Number(parsed.splitRatio)));
-        if (parsed.viewMode) state.viewMode = parsed.viewMode;
+        if (['split', 'preview', 'editor'].includes(parsed.viewMode)) state.viewMode = parsed.viewMode;
       }
-      state.autosave = localStorage.getItem(LS_KEYS.autosave) === '1';
     } catch (_) {
       // ignore
     }
     applyLayoutVars();
+    applySettings();
   }
 
   function saveLayoutPrefs() {
@@ -604,8 +744,7 @@ console.log('F(10) =', fibonacci(10));
       const data = await global.MdApi.getTree(false);
       state.tree = data.tree || [];
       state.workspaceRoot = data.root || state.workspaceRoot;
-      const wsInput = $('workspace-path-input');
-      if (wsInput) wsInput.value = state.workspaceRoot;
+      syncWorkspaceInputs();
       renderFileTree();
     } catch (err) {
       showToast(`刷新目录失败: ${err.message}`, 'error');
@@ -781,9 +920,10 @@ console.log('F(10) =', fibonacci(10));
   function scheduleAutosave() {
     if (!state.autosave || !state.serverMode || !state.currentPath) return;
     clearTimeout(autosaveTimer);
+    const delay = state.settings?.autosaveDelay || 1500;
     autosaveTimer = setTimeout(() => {
       if (state.dirty) saveCurrentFile(false);
-    }, 1000);
+    }, delay);
   }
 
   function showDiskChangeBanner(msg) {
@@ -805,11 +945,15 @@ console.log('F(10) =', fibonacci(10));
       try {
         const st = await global.MdApi.statFile(state.currentPath);
         if (st.exists && Math.abs(st.mtime - state.diskMtime) > 0.05) {
-          if (!state.dirty) {
+          if (!state.dirty && state.settings.autoReloadExternal) {
             await openWorkspaceFile(state.currentPath, true);
             showToast(`检测到外部变更，已自动刷新 ${state.currentName}`, 'info');
           } else {
-            showDiskChangeBanner('检测到磁盘文件被外部修改，当前编辑区有未保存改动');
+            showDiskChangeBanner(
+              state.dirty
+                ? '检测到磁盘文件被外部修改，当前编辑区有未保存改动'
+                : '检测到磁盘文件已被外部修改'
+            );
           }
         }
       } catch (_) {
@@ -942,35 +1086,387 @@ console.log('F(10) =', fibonacci(10));
     reader.readAsDataURL(file);
   }
 
-  // --- Command Palette ---
-  function getCommands() {
+  // --- Claude Code-style Slash Command Registry & Palette ---
+  function parseToggleArg(arg, currentVal) {
+    const a = String(arg || '').trim().toLowerCase();
+    if (!a) return !currentVal;
+    if (['on', '1', 'true', 'yes', 'enable', 'open'].includes(a)) return true;
+    if (['off', '0', 'false', 'no', 'disable', 'close'].includes(a)) return false;
+    return !currentVal;
+  }
+
+  async function switchWorkspaceByPath(targetPath) {
+    const cleaned = String(targetPath || '').trim();
+    if (!cleaned) {
+      openSettings('general');
+      setTimeout(() => $('settings-workspace-input')?.focus(), 30);
+      return;
+    }
+    if (!state.serverMode) {
+      showToast('离线模式暂不支持切换工作区，请先运行 server.py', 'error');
+      return;
+    }
+    try {
+      const res = await global.MdApi.switchWorkspace(cleaned);
+      state.workspaceRoot = res.root;
+      state.currentPath = null;
+      state.diskMtime = null;
+      await refreshTree();
+      showToast(`工作区已切换为 ${res.root}`, 'success');
+    } catch (err) {
+      showToast(`切换失败: ${err.message}`, 'error');
+    }
+  }
+
+  function updateSetting(key, value) {
+    state.settings[key] = value;
+    applySettings();
+    saveSettings();
+  }
+
+  function getSlashCommands() {
     return [
-      { id: 'cmd-split', group: '视图', title: '切换双栏预览模式 (Split)', run: () => setViewMode('split') },
-      { id: 'cmd-preview', group: '视图', title: '切换纯阅读模式 (Preview Only)', run: () => setViewMode('preview') },
-      { id: 'cmd-editor', group: '视图', title: '切换纯源码模式 (Editor Only)', run: () => setViewMode('editor') },
-      { id: 'cmd-focus', group: '视图', title: '切换专注模式 (Focus Mode)', run: toggleFocusMode },
-      { id: 'cmd-typewriter', group: '视图', title: '切换打字机居中模式 (Typewriter)', run: toggleTypewriter },
-      { id: 'cmd-sidebar', group: '视图', title: '折叠 / 展开左侧边栏', run: toggleSidebar },
-      { id: 'cmd-sync', group: '视图', title: '开启 / 关闭行级同步滚动', run: toggleSyncScroll },
-      { id: 'cmd-theme-cl', group: '主题', title: '切换全局主题：Claude Light', run: () => global.MdThemes.setGlobalTheme('claude-light') },
-      { id: 'cmd-theme-cd', group: '主题', title: '切换全局主题：Claude Dark Dimmed', run: () => global.MdThemes.setGlobalTheme('claude-dark') },
-      { id: 'cmd-theme-studio', group: '主题', title: '打开分板块配色与排版工作室', run: () => { $('theme-drawer').hidden = false; } },
-      { id: 'cmd-save', group: '文件', title: '保存当前文件 (Ctrl+S)', run: () => saveCurrentFile(false) },
-      { id: 'cmd-new', group: '文件', title: '新建 Markdown 文件', run: () => promptCreateEntry('file') },
-      { id: 'cmd-export-html', group: '导出', title: '导出独立 HTML 文档', run: exportHtml },
-      { id: 'cmd-export-md', group: '导出', title: '下载 .md 源文件', run: exportMarkdown },
-      { id: 'cmd-print', group: '导出', title: '打印 / 导出为 PDF', run: () => window.print() },
+      {
+        name: 'theme',
+        aliases: ['t'],
+        argsHint: '<preset>',
+        group: '主题',
+        description: '切换全局配色主题',
+        needsArg: true,
+        argOptions: THEME_META,
+        run(arg) {
+          const target = String(arg || '').trim().toLowerCase();
+          if (!target) {
+            openSettings('themes');
+            return;
+          }
+          const matched = THEME_META.find((t) => t.id === target || t.label.toLowerCase().includes(target));
+          if (!matched) {
+            showToast(`未找到主题 "${arg}"`, 'error');
+            return;
+          }
+          global.MdThemes.setGlobalTheme(matched.id);
+          showToast(`已切换主题：${matched.label}`, 'success', 1800);
+        },
+      },
+      {
+        name: 'view',
+        aliases: ['mode'],
+        argsHint: '<split|preview|editor>',
+        group: '视图',
+        description: '切换工作区视图模式',
+        needsArg: true,
+        argOptions: [
+          { id: 'split', label: '双栏对比模式 (Split)' },
+          { id: 'preview', label: 'Typora 纯阅读模式 (Preview)' },
+          { id: 'editor', label: '纯源码编辑模式 (Editor)' },
+        ],
+        run(arg) {
+          const v = String(arg || '').trim().toLowerCase();
+          if (['split', 'preview', 'editor'].includes(v)) {
+            setViewMode(v);
+          } else {
+            showToast(`无效视图 "${arg}"，可选 split / preview / editor`, 'error');
+          }
+        },
+      },
+      {
+        name: 'split',
+        aliases: [],
+        argsHint: '',
+        group: '视图',
+        description: '切换为双栏对比视图',
+        run: () => setViewMode('split'),
+      },
+      {
+        name: 'preview',
+        aliases: ['read'],
+        argsHint: '',
+        group: '视图',
+        description: '切换为 Typora 纯阅读视图',
+        run: () => setViewMode('preview'),
+      },
+      {
+        name: 'editor',
+        aliases: ['source'],
+        argsHint: '',
+        group: '视图',
+        description: '切换为纯源码编辑视图',
+        run: () => setViewMode('editor'),
+      },
+      {
+        name: 'settings',
+        aliases: ['config', 'pref'],
+        argsHint: '[tab]',
+        group: '配置',
+        description: '打开工作台 GUI 设置页',
+        needsArg: false,
+        argOptions: Object.entries(SETTINGS_TABS).map(([id, label]) => ({ id, label })),
+        run(arg) {
+          const tab = String(arg || '').trim().toLowerCase();
+          openSettings(SETTINGS_TABS[tab] ? tab : 'general');
+        },
+      },
+      {
+        name: 'export',
+        aliases: [],
+        argsHint: '<html|md|pdf>',
+        group: '导出',
+        description: '导出为 HTML / Markdown / PDF',
+        needsArg: true,
+        argOptions: [
+          { id: 'html', label: '导出独立 HTML 文档' },
+          { id: 'md', label: '下载 .md 源文件' },
+          { id: 'pdf', label: '打印 / 导出 PDF' },
+        ],
+        run(arg) {
+          const fmt = String(arg || '').trim().toLowerCase();
+          if (fmt === 'html') exportHtml();
+          else if (fmt === 'md' || fmt === 'markdown') exportMarkdown();
+          else if (fmt === 'pdf' || fmt === 'print') window.print();
+          else showToast(`不支持的导出格式 "${arg}"`, 'error');
+        },
+      },
+      {
+        name: 'print',
+        aliases: ['pdf'],
+        argsHint: '',
+        group: '导出',
+        description: '打印或导出为 PDF 文档',
+        run: () => window.print(),
+      },
+      {
+        name: 'save',
+        aliases: ['w'],
+        argsHint: '',
+        group: '文件',
+        description: '保存当前文档 (Ctrl+S)',
+        run: () => saveCurrentFile(false),
+      },
+      {
+        name: 'new',
+        aliases: ['touch'],
+        argsHint: '[path]',
+        group: '文件',
+        description: '新建 Markdown 文件',
+        async run(arg) {
+          const cleaned = String(arg || '').trim();
+          if (!cleaned) {
+            await promptCreateEntry('file');
+            return;
+          }
+          if (!state.serverMode) {
+            showToast('离线模式暂不支持新建磁盘文件，请启动 server.py', 'error');
+            return;
+          }
+          try {
+            const title = cleaned.split('/').pop().replace(/\.[^.]+$/, '');
+            const created = await global.MdApi.createEntry(cleaned, 'file', `# ${title}\n\n`);
+            await refreshTree();
+            await openWorkspaceFile(created.path, true);
+            showToast(`已创建 ${created.path}`, 'success');
+          } catch (err) {
+            showToast(`创建失败: ${err.message}`, 'error');
+          }
+        },
+      },
+      {
+        name: 'open',
+        aliases: [],
+        argsHint: '',
+        group: '文件',
+        description: '从本机选择并打开 .md 文件',
+        run: () => $('file-input')?.click(),
+      },
+      {
+        name: 'sample',
+        aliases: ['demo'],
+        argsHint: '',
+        group: '文件',
+        description: '载入内置功能演示文档',
+        run: loadSampleDraft,
+      },
+      {
+        name: 'workspace',
+        aliases: ['cd', 'ws'],
+        argsHint: '[path]',
+        group: '工作区',
+        description: '切换工作区根目录路径',
+        run: (arg) => switchWorkspaceByPath(arg),
+      },
+      {
+        name: 'search',
+        aliases: ['grep'],
+        argsHint: '[query]',
+        group: '工作区',
+        description: '在侧边栏全文检索工作区文件',
+        run(arg) {
+          if (state.sidebarCollapsed) {
+            state.sidebarCollapsed = false;
+            applyLayoutVars();
+          }
+          setSidebarTab('search');
+          const input = $('search-input');
+          if (arg && input) {
+            input.value = arg;
+            runWorkspaceSearch(arg);
+          }
+        },
+      },
+      {
+        name: 'find',
+        aliases: [],
+        argsHint: '[text]',
+        group: '编辑',
+        description: '在当前文档编辑区查找/替换文本',
+        run(arg) {
+          if (state.viewMode === 'preview') setViewMode('split');
+          if (editorCtrl) {
+            editorCtrl.openFind(false);
+            const fi = $('find-input');
+            if (arg && fi) {
+              fi.value = arg;
+              fi.dispatchEvent(new Event('input'));
+            }
+          }
+        },
+      },
+      {
+        name: 'sync',
+        aliases: [],
+        argsHint: '[on|off]',
+        group: '模式',
+        description: '开启或关闭行级双向同步滚动',
+        argOptions: [
+          { id: 'on', label: '开启行级同步滚动' },
+          { id: 'off', label: '关闭同步滚动' },
+        ],
+        run: (arg) => toggleSyncScroll(parseToggleArg(arg, state.syncScroll)),
+      },
+      {
+        name: 'autosave',
+        aliases: [],
+        argsHint: '[on|off]',
+        group: '模式',
+        description: '开启或关闭自动保存到磁盘',
+        argOptions: [
+          { id: 'on', label: '开启自动保存' },
+          { id: 'off', label: '关闭自动保存' },
+        ],
+        run: (arg) => toggleAutosave(parseToggleArg(arg, state.autosave)),
+      },
+      {
+        name: 'typewriter',
+        aliases: ['tw'],
+        argsHint: '[on|off]',
+        group: '模式',
+        description: '开启或关闭打字机居中模式',
+        argOptions: [
+          { id: 'on', label: '开启打字机居中模式' },
+          { id: 'off', label: '关闭打字机模式' },
+        ],
+        run: (arg) => toggleTypewriter(parseToggleArg(arg, state.settings.typewriter)),
+      },
+      {
+        name: 'focus',
+        aliases: [],
+        argsHint: '[on|off]',
+        group: '模式',
+        description: '开启或关闭沉浸专注模式',
+        argOptions: [
+          { id: 'on', label: '开启专注模式' },
+          { id: 'off', label: '退出专注模式' },
+        ],
+        run: (arg) => toggleFocusMode(parseToggleArg(arg, state.focusMode)),
+      },
+      {
+        name: 'sidebar',
+        aliases: [],
+        argsHint: '[on|off]',
+        group: '视图',
+        description: '展开或折叠左侧边栏',
+        argOptions: [
+          { id: 'on', label: '展开侧边栏' },
+          { id: 'off', label: '折叠侧边栏' },
+        ],
+        run(arg) {
+          const wantVisible = arg ? parseToggleArg(arg, !state.sidebarCollapsed) : state.sidebarCollapsed;
+          state.sidebarCollapsed = !wantVisible;
+          applyLayoutVars();
+          scheduleAnchorRebuild();
+        },
+      },
+      {
+        name: 'formatbar',
+        aliases: ['toolbar'],
+        argsHint: '[on|off]',
+        group: '编辑',
+        description: '显示或隐藏编辑区顶部格式工具栏',
+        argOptions: [
+          { id: 'on', label: '显示格式快捷栏' },
+          { id: 'off', label: '隐藏格式快捷栏' },
+        ],
+        run(arg) {
+          const next = parseToggleArg(arg, state.settings.showFormatBar);
+          updateSetting('showFormatBar', next);
+          showToast(next ? '已显示格式快捷栏' : '已隐藏格式快捷栏', 'info', 1600);
+        },
+      },
+      {
+        name: 'reset',
+        aliases: [],
+        argsHint: '',
+        group: '配置',
+        description: '重置主题与排版配色为默认',
+        run() {
+          global.MdThemes.resetAll();
+          showToast('已重置主题与排版配置', 'info');
+        },
+      },
+      {
+        name: 'help',
+        aliases: ['?'],
+        argsHint: '',
+        group: '配置',
+        description: '查看斜杠命令清单与快捷键列表',
+        run: () => openSettings('shortcuts'),
+      },
     ];
   }
 
-  function openCommandPalette() {
+  function findSlashCommand(cmdToken) {
+    const token = String(cmdToken || '').trim().toLowerCase();
+    if (!token) return null;
+    const cmds = getSlashCommands();
+    return cmds.find((c) => c.name === token || (c.aliases && c.aliases.includes(token))) || null;
+  }
+
+  function runSlashCommand(rawCommandText) {
+    const text = String(rawCommandText || '').trim();
+    const body = text.startsWith('/') ? text.slice(1).trim() : text;
+    if (!body) return false;
+    const spaceIdx = body.search(/\s/);
+    const cmdName = (spaceIdx === -1 ? body : body.slice(0, spaceIdx)).toLowerCase();
+    const arg = spaceIdx === -1 ? '' : body.slice(spaceIdx + 1).trim();
+    const cmd = findSlashCommand(cmdName);
+    if (!cmd) {
+      showToast(`未知命令 /${cmdName}，输入 /help 查看所有命令`, 'error');
+      return false;
+    }
+    cmd.run(arg);
+    return true;
+  }
+
+  function openCommandPalette(initialText = '') {
     const modal = $('command-palette');
     const input = $('palette-input');
     if (!modal || !input) return;
     modal.hidden = false;
-    input.value = '';
-    renderPaletteList('');
+    input.value = String(initialText || '');
+    renderPaletteList(input.value);
     input.focus();
+    const len = input.value.length;
+    input.setSelectionRange(len, len);
   }
 
   function closeCommandPalette() {
@@ -978,36 +1474,190 @@ console.log('F(10) =', fibonacci(10));
     if (modal) modal.hidden = true;
   }
 
-  function renderPaletteList(query) {
+  function setPaletteInputAndRender(val) {
+    const input = $('palette-input');
+    if (!input) return;
+    input.value = val;
+    renderPaletteList(val);
+    input.focus();
+    const len = val.length;
+    input.setSelectionRange(len, len);
+  }
+
+  function renderPaletteList(rawQuery) {
     const listEl = $('palette-list');
+    const modeBadge = $('palette-mode-badge');
+    const hintBar = $('palette-hint-bar');
+    const clearBtn = $('btn-palette-clear');
     if (!listEl) return;
-    const q = query.trim().toLowerCase();
-    const fileItems = state.serverMode
-      ? flattenFiles(state.tree).map((f) => ({
-          id: `file-${f.path}`,
-          group: '文件',
-          title: f.path,
-          run: () => openWorkspaceFile(f.path),
-        }))
-      : [];
-    const allItems = [...fileItems, ...getCommands()];
-    paletteItems = q
-      ? allItems.filter((it) => it.title.toLowerCase().includes(q) || it.group.toLowerCase().includes(q))
-      : allItems;
-    paletteItems = paletteItems.slice(0, 40);
+
+    const raw = String(rawQuery || '');
+    if (clearBtn) clearBtn.hidden = raw.length === 0;
+    const isSlash = raw.trimStart().startsWith('/');
+
+    if (modeBadge) {
+      modeBadge.textContent = isSlash ? '/' : '⌕';
+      modeBadge.classList.toggle('is-slash', isSlash);
+    }
+
+    const cmds = getSlashCommands();
+    let entries = [];
+
+    if (isSlash) {
+      const afterSlash = raw.trimStart().slice(1);
+      const spaceIdx = afterSlash.search(/\s/);
+
+      if (spaceIdx === -1) {
+        const q = afterSlash.toLowerCase();
+        if (hintBar) {
+          hintBar.textContent = q
+            ? `斜杠命令过滤："/${q}" — 按 Tab 补全，Enter 执行`
+            : 'Claude Code 斜杠命令模式 — 输入命令名过滤，或点击直接执行';
+        }
+        const matched = cmds.filter((c) =>
+          !q ||
+          c.name.includes(q) ||
+          (c.aliases && c.aliases.some((a) => a.includes(q))) ||
+          c.description.toLowerCase().includes(q) ||
+          c.group.toLowerCase().includes(q)
+        );
+        entries = matched.map((c) => ({
+          kind: 'slash-cmd',
+          group: c.group,
+          cmdLabel: `/${c.name}`,
+          argsHint: c.argsHint || '',
+          desc: c.description,
+          tabComplete() {
+            setPaletteInputAndRender(`/${c.name}${c.argsHint ? ' ' : ''}`);
+          },
+          run() {
+            if (c.needsArg) {
+              setPaletteInputAndRender(`/${c.name} `);
+              return;
+            }
+            closeCommandPalette();
+            c.run('');
+          },
+        }));
+      } else {
+        const cmdToken = afterSlash.slice(0, spaceIdx).toLowerCase();
+        const argRaw = afterSlash.slice(spaceIdx + 1);
+        const argQuery = argRaw.trim().toLowerCase();
+        const cmd = findSlashCommand(cmdToken);
+
+        if (!cmd) {
+          if (hintBar) hintBar.textContent = `未找到命令 /${cmdToken}`;
+          entries = [];
+        } else if (cmd.argOptions && cmd.argOptions.length > 0) {
+          if (hintBar) {
+            hintBar.textContent = `/${cmd.name} ${cmd.argsHint || ''} — ${cmd.description}`;
+          }
+          const filteredOpts = cmd.argOptions.filter(
+            (opt) => !argQuery || opt.id.toLowerCase().includes(argQuery) || opt.label.toLowerCase().includes(argQuery)
+          );
+          entries = filteredOpts.map((opt) => ({
+            kind: 'slash-arg',
+            group: cmd.group,
+            cmdLabel: `/${cmd.name} ${opt.id}`,
+            argsHint: '',
+            desc: opt.label,
+            tabComplete() {
+              setPaletteInputAndRender(`/${cmd.name} ${opt.id}`);
+            },
+            run() {
+              closeCommandPalette();
+              cmd.run(opt.id);
+            },
+          }));
+        } else {
+          if (hintBar) {
+            hintBar.textContent = `/${cmd.name} ${cmd.argsHint || ''} — 按 Enter 执行`;
+          }
+          entries = [
+            {
+              kind: 'slash-exec',
+              group: cmd.group,
+              cmdLabel: argRaw.trim() ? `/${cmd.name} ${argRaw.trim()}` : `/${cmd.name}`,
+              argsHint: '',
+              desc: cmd.description,
+              tabComplete() {
+                setPaletteInputAndRender(`/${cmd.name}${argRaw.trim() ? ' ' + argRaw.trim() : ' '}`);
+              },
+              run() {
+                closeCommandPalette();
+                cmd.run(argRaw.trim());
+              },
+            },
+          ];
+        }
+      }
+    } else {
+      const q = raw.trim().toLowerCase();
+      if (hintBar) {
+        hintBar.textContent = '快速跳转工作区文件与命令 · 输入 / 进入斜杠命令模式';
+      }
+      const fileItems = state.serverMode
+        ? flattenFiles(state.tree).map((f) => ({
+            kind: 'file',
+            group: '文件',
+            cmdLabel: f.path,
+            argsHint: '',
+            desc: '打开工作区文档',
+            run() {
+              closeCommandPalette();
+              openWorkspaceFile(f.path);
+            },
+          }))
+        : [];
+      const cmdItems = cmds.map((c) => ({
+        kind: 'slash-cmd',
+        group: c.group,
+        cmdLabel: `/${c.name}`,
+        argsHint: c.argsHint || '',
+        desc: c.description,
+        tabComplete() {
+          setPaletteInputAndRender(`/${c.name}${c.argsHint ? ' ' : ''}`);
+        },
+        run() {
+          if (c.needsArg) {
+            setPaletteInputAndRender(`/${c.name} `);
+            return;
+          }
+          closeCommandPalette();
+          c.run('');
+        },
+      }));
+      const combined = [...fileItems, ...cmdItems];
+      entries = q
+        ? combined.filter(
+            (it) =>
+              it.cmdLabel.toLowerCase().includes(q) ||
+              it.desc.toLowerCase().includes(q) ||
+              it.group.toLowerCase().includes(q)
+          )
+        : combined;
+    }
+
+    paletteItems = entries.slice(0, 50);
     paletteSelectedIdx = 0;
 
     listEl.innerHTML = '';
     if (paletteItems.length === 0) {
-      listEl.innerHTML = '<li class="toc-empty">无匹配命令或文件</li>';
+      listEl.innerHTML = `<li class="toc-empty">${isSlash ? '无匹配斜杠命令，输入 /help 查看帮助' : '无匹配文件或命令'}</li>`;
       return;
     }
+
     paletteItems.forEach((it, idx) => {
       const li = document.createElement('li');
       li.className = `palette-item ${idx === 0 ? 'is-selected' : ''}`;
-      li.innerHTML = `<span class="palette-group">${escapeText(it.group)}</span><span class="palette-title">${escapeText(it.title)}</span>`;
+      const argsHtml = it.argsHint ? `<span class="palette-args">${escapeText(it.argsHint)}</span>` : '';
+      const mainClass = it.kind === 'file' ? 'palette-file' : 'palette-cmd';
+      li.innerHTML =
+        `<span class="palette-group">${escapeText(it.group)}</span>` +
+        `<span class="${mainClass}">${escapeText(it.cmdLabel)}</span>` +
+        argsHtml +
+        `<span class="palette-desc">${escapeText(it.desc)}</span>`;
       li.addEventListener('click', () => {
-        closeCommandPalette();
         it.run();
       });
       listEl.appendChild(li);
@@ -1024,8 +1674,98 @@ console.log('F(10) =', fibonacci(10));
     });
   }
 
+  // --- Full GUI Settings Modal ---
+  function renderSettingsCommandList(filterText = '') {
+    const container = $('settings-cmd-list');
+    if (!container) return;
+    const q = String(filterText || '').trim().toLowerCase();
+    const cmds = getSlashCommands().filter(
+      (c) =>
+        !q ||
+        c.name.includes(q) ||
+        c.description.toLowerCase().includes(q) ||
+        c.group.toLowerCase().includes(q) ||
+        (c.aliases && c.aliases.some((a) => a.includes(q)))
+    );
+
+    container.innerHTML = '';
+    if (cmds.length === 0) {
+      container.innerHTML = '<div class="toc-empty">无匹配斜杠命令</div>';
+      return;
+    }
+
+    cmds.forEach((c) => {
+      const row = document.createElement('div');
+      row.className = 'cmd-ref-row';
+      const argsHtml = c.argsHint ? ` <span class="palette-args">${escapeText(c.argsHint)}</span>` : '';
+      row.innerHTML =
+        `<div class="cmd-ref-main">` +
+        `<code class="cmd-ref-name">/${escapeText(c.name)}</code>${argsHtml}` +
+        `<span class="cmd-ref-desc">${escapeText(c.description)}</span>` +
+        `</div>`;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'mini-btn';
+      btn.textContent = '运行';
+      btn.addEventListener('click', () => {
+        closeSettings();
+        if (c.needsArg) {
+          openCommandPalette(`/${c.name} `);
+        } else {
+          c.run('');
+        }
+      });
+      row.appendChild(btn);
+      container.appendChild(row);
+    });
+  }
+
+  function setSettingsTab(tab) {
+    const targetTab = SETTINGS_TABS[tab] ? tab : 'general';
+    state.settingsTab = targetTab;
+    document.querySelectorAll('[data-settings-tab]').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.settingsTab === targetTab);
+    });
+    Object.keys(SETTINGS_TABS).forEach((name) => {
+      const pane = $(`settings-pane-${name}`);
+      if (pane) pane.hidden = name !== targetTab;
+    });
+    const titleEl = $('settings-pane-title');
+    if (titleEl) titleEl.textContent = SETTINGS_TABS[targetTab];
+
+    if (targetTab === 'shortcuts') {
+      renderSettingsCommandList($('settings-cmd-filter')?.value || '');
+    }
+  }
+
+  function openSettings(tab = state.settingsTab || 'general') {
+    const modal = $('settings-modal');
+    if (!modal) return;
+    syncSettingsUi();
+    syncWorkspaceInputs();
+    modal.hidden = false;
+    setSettingsTab(tab);
+  }
+
+  function closeSettings() {
+    const modal = $('settings-modal');
+    if (modal) modal.hidden = true;
+  }
+
+  function loadSampleDraft() {
+    if (state.dirty && !window.confirm('当前有未保存内容，确定载入功能示例文档吗？')) return;
+    state.currentPath = null;
+    state.currentName = '示例指南.md';
+    state.diskMtime = null;
+    editorCtrl.setValue(DEFAULT_DRAFT);
+    setDirty(false);
+    updatePreviewNow();
+    showToast('已载入示例指南文档', 'info', 1800);
+  }
+
   // --- View & Mode Toggles ---
   function setViewMode(mode) {
+    if (!['split', 'preview', 'editor'].includes(mode)) return;
     state.viewMode = mode;
     applyLayoutVars();
     saveLayoutPrefs();
@@ -1051,25 +1791,31 @@ console.log('F(10) =', fibonacci(10));
   function toggleSidebar() {
     state.sidebarCollapsed = !state.sidebarCollapsed;
     applyLayoutVars();
+    scheduleAnchorRebuild();
   }
 
-  function toggleSyncScroll() {
-    state.syncScroll = !state.syncScroll;
-    $('btn-sync-scroll')?.classList.toggle('is-active', state.syncScroll);
-    showToast(state.syncScroll ? '已开启行级双向同步滚动' : '已关闭同步滚动', 'info', 1600);
+  function toggleSyncScroll(forceVal) {
+    const next = typeof forceVal === 'boolean' ? forceVal : !state.syncScroll;
+    updateSetting('syncScroll', next);
+    showToast(next ? '已开启行级双向同步滚动' : '已关闭同步滚动', 'info', 1600);
   }
 
-  function toggleFocusMode() {
-    state.focusMode = !state.focusMode;
-    document.body.classList.toggle('focus-mode', state.focusMode);
-    $('btn-focus-mode')?.classList.toggle('is-active', state.focusMode);
+  function toggleAutosave(forceVal) {
+    const next = typeof forceVal === 'boolean' ? forceVal : !state.autosave;
+    updateSetting('autosave', next);
+    showToast(next ? '已开启自动保存' : '已关闭自动保存', 'info', 1600);
   }
 
-  function toggleTypewriter() {
+  function toggleFocusMode(forceVal) {
+    const next = typeof forceVal === 'boolean' ? forceVal : !state.focusMode;
+    updateSetting('focusMode', next);
+    showToast(next ? '已进入专注模式' : '已退出专注模式', 'info', 1600);
+  }
+
+  function toggleTypewriter(forceVal) {
     if (!editorCtrl) return;
-    const next = !editorCtrl.isTypewriter();
-    editorCtrl.setTypewriter(next);
-    $('btn-typewriter')?.classList.toggle('is-active', next);
+    const next = typeof forceVal === 'boolean' ? forceVal : !state.settings.typewriter;
+    updateSetting('typewriter', next);
     showToast(next ? '已开启打字机居中模式' : '已关闭打字机模式', 'info', 1600);
   }
 
@@ -1195,25 +1941,130 @@ console.log('F(10) =', fibonacci(10));
     }
   }
 
+  function bindSettingsEvents() {
+    $('btn-settings')?.addEventListener('click', () => openSettings(state.settingsTab || 'general'));
+    $('btn-close-settings')?.addEventListener('click', closeSettings);
+    $('settings-modal')?.addEventListener('click', (e) => {
+      if (e.target.id === 'settings-modal') closeSettings();
+    });
+
+    document.querySelectorAll('[data-settings-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => setSettingsTab(btn.dataset.settingsTab));
+    });
+
+    // General & Workspace
+    $('btn-settings-switch-workspace')?.addEventListener('click', () => {
+      switchWorkspaceByPath($('settings-workspace-input')?.value || '');
+    });
+    $('setting-default-view')?.addEventListener('change', (e) => {
+      updateSetting('defaultViewMode', e.target.value);
+      setViewMode(e.target.value);
+    });
+    $('setting-autosave')?.addEventListener('change', (e) => updateSetting('autosave', e.target.checked));
+    $('setting-autosave-delay')?.addEventListener('change', (e) => updateSetting('autosaveDelay', Number(e.target.value) || 1500));
+    $('setting-auto-reload')?.addEventListener('change', (e) => updateSetting('autoReloadExternal', e.target.checked));
+
+    $('btn-settings-open-file')?.addEventListener('click', () => {
+      closeSettings();
+      $('file-input')?.click();
+    });
+    $('btn-settings-sample')?.addEventListener('click', () => {
+      closeSettings();
+      loadSampleDraft();
+    });
+    $('btn-settings-export-html')?.addEventListener('click', exportHtml);
+    $('btn-settings-export-md')?.addEventListener('click', exportMarkdown);
+    $('btn-settings-print-pdf')?.addEventListener('click', () => {
+      closeSettings();
+      window.print();
+    });
+
+    // Editor & Writing
+    $('setting-sync-scroll')?.addEventListener('change', (e) => updateSetting('syncScroll', e.target.checked));
+    $('setting-typewriter')?.addEventListener('change', (e) => updateSetting('typewriter', e.target.checked));
+    $('setting-focus-mode')?.addEventListener('change', (e) => updateSetting('focusMode', e.target.checked));
+    $('setting-format-bar')?.addEventListener('change', (e) => updateSetting('showFormatBar', e.target.checked));
+    $('setting-editor-font-size')?.addEventListener('input', (e) => {
+      updateSetting('editorFontSize', Number(e.target.value) || 14);
+    });
+    $('setting-tab-size')?.addEventListener('change', (e) => {
+      updateSetting('tabSize', Number(e.target.value) === 4 ? 4 : 2);
+    });
+    $('setting-auto-pair')?.addEventListener('change', (e) => updateSetting('autoPair', e.target.checked));
+    $('setting-smart-enter')?.addEventListener('change', (e) => updateSetting('smartEnter', e.target.checked));
+
+    // Shortcuts & Config Backup
+    $('settings-cmd-filter')?.addEventListener('input', (e) => renderSettingsCommandList(e.target.value));
+    $('btn-export-config')?.addEventListener('click', () => {
+      const bundle = {
+        version: 1,
+        settings: state.settings,
+        themes: global.MdThemes.getState(),
+        layout: state.layout,
+      };
+      const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'markdown-work-config.json';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast('已导出工作台配置 JSON', 'success');
+    });
+    $('btn-import-config')?.addEventListener('click', () => $('config-file-input')?.click());
+    $('config-file-input')?.addEventListener('change', (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        try {
+          const parsed = JSON.parse(String(ev.target?.result || '{}'));
+          if (parsed.settings && typeof parsed.settings === 'object') {
+            state.settings = { ...DEFAULT_SETTINGS, ...parsed.settings };
+            saveSettings();
+            applySettings();
+          }
+          if (parsed.themes) {
+            global.MdThemes.importState(parsed.themes);
+          }
+          if (parsed.layout && typeof parsed.layout === 'object') {
+            if (parsed.layout.sidebarWidth) state.layout.sidebarWidth = Math.max(180, Math.min(440, Number(parsed.layout.sidebarWidth)));
+            if (parsed.layout.splitRatio) state.layout.splitRatio = Math.max(0.25, Math.min(0.75, Number(parsed.layout.splitRatio)));
+            applyLayoutVars();
+            saveLayoutPrefs();
+          }
+          showToast('配置已成功导入并应用', 'success');
+        } catch (err) {
+          showToast(`配置解析失败: ${err.message}`, 'error');
+        }
+      };
+      reader.readAsText(f);
+      e.target.value = '';
+    });
+    $('btn-reset-all-settings')?.addEventListener('click', () => {
+      if (!window.confirm('确定恢复所有工作台设置、主题配色与排版为默认值吗？')) return;
+      state.settings = { ...DEFAULT_SETTINGS };
+      saveSettings();
+      applySettings();
+      setViewMode(DEFAULT_SETTINGS.defaultViewMode);
+      global.MdThemes.resetAll();
+      showToast('已恢复全部默认配置', 'info');
+    });
+  }
+
   function bindGlobalUiEvents() {
-    // Toolbar & sidebar buttons
+    // Minimalist Toolbar & Status Bar quick pills
     $('btn-toggle-sidebar')?.addEventListener('click', toggleSidebar);
     $('btn-save')?.addEventListener('click', () => saveCurrentFile(false));
-    $('btn-autosave')?.addEventListener('click', () => {
-      state.autosave = !state.autosave;
-      $('btn-autosave')?.classList.toggle('is-active', state.autosave);
-      saveLayoutPrefs();
-      showToast(state.autosave ? '已开启自动保存' : '已关闭自动保存', 'info', 1600);
-    });
-    $('btn-sync-scroll')?.addEventListener('click', toggleSyncScroll);
-    $('btn-focus-mode')?.addEventListener('click', toggleFocusMode);
-    $('btn-typewriter')?.addEventListener('click', toggleTypewriter);
-    $('btn-command-palette')?.addEventListener('click', openCommandPalette);
-    $('btn-export-html')?.addEventListener('click', exportHtml);
-    $('btn-export-md')?.addEventListener('click', exportMarkdown);
-    $('btn-print-pdf')?.addEventListener('click', () => window.print());
+    $('btn-command-palette')?.addEventListener('click', () => openCommandPalette('/'));
 
-    $('btn-open-file')?.addEventListener('click', () => $('file-input')?.click());
+    $('pill-sync')?.addEventListener('click', () => toggleSyncScroll());
+    $('pill-autosave')?.addEventListener('click', () => toggleAutosave());
+    $('pill-typewriter')?.addEventListener('click', () => toggleTypewriter());
+    $('pill-focus')?.addEventListener('click', () => toggleFocusMode());
+
     $('file-input')?.addEventListener('change', (e) => {
       const f = e.target.files?.[0];
       if (!f) return;
@@ -1231,16 +2082,6 @@ console.log('F(10) =', fibonacci(10));
       e.target.value = '';
     });
 
-    $('btn-sample')?.addEventListener('click', () => {
-      if (state.dirty && !window.confirm('当前有未保存内容，确定载入功能示例文档吗？')) return;
-      state.currentPath = null;
-      state.currentName = '示例指南.md';
-      state.diskMtime = null;
-      editorCtrl.setValue(DEFAULT_DRAFT);
-      setDirty(false);
-      updatePreviewNow();
-    });
-
     document.querySelectorAll('[data-view-mode]').forEach((btn) => {
       btn.addEventListener('click', () => setViewMode(btn.dataset.viewMode));
     });
@@ -1252,19 +2093,8 @@ console.log('F(10) =', fibonacci(10));
     $('btn-new-file')?.addEventListener('click', () => promptCreateEntry('file'));
     $('btn-new-folder')?.addEventListener('click', () => promptCreateEntry('dir'));
     $('btn-refresh-tree')?.addEventListener('click', refreshTree);
-    $('btn-switch-workspace')?.addEventListener('click', async () => {
-      const input = $('workspace-path-input');
-      if (!input || !input.value.trim()) return;
-      try {
-        const res = await global.MdApi.switchWorkspace(input.value.trim());
-        state.workspaceRoot = res.root;
-        state.currentPath = null;
-        state.diskMtime = null;
-        await refreshTree();
-        showToast(`工作区已切换为 ${res.root}`, 'success');
-      } catch (err) {
-        showToast(`切换失败: ${err.message}`, 'error');
-      }
+    $('btn-switch-workspace')?.addEventListener('click', () => {
+      switchWorkspaceByPath($('workspace-path-input')?.value || '');
     });
 
     // Search tab
@@ -1357,26 +2187,43 @@ console.log('F(10) =', fibonacci(10));
       $('image-lightbox').hidden = true;
     });
 
-    // Command Palette events
+    // Slash Command Palette events
     const paletteInput = $('palette-input');
     if (paletteInput) {
       paletteInput.addEventListener('input', (e) => renderPaletteList(e.target.value));
       paletteInput.addEventListener('keydown', (e) => {
-        if (e.key === 'ArrowDown') { e.preventDefault(); updatePaletteSelection(1); }
-        else if (e.key === 'ArrowUp') { e.preventDefault(); updatePaletteSelection(-1); }
-        else if (e.key === 'Enter') {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          updatePaletteSelection(1);
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          updatePaletteSelection(-1);
+        } else if (e.key === 'Tab') {
           e.preventDefault();
           const chosen = paletteItems[paletteSelectedIdx];
-          closeCommandPalette();
-          if (chosen) chosen.run();
+          if (chosen && typeof chosen.tabComplete === 'function') {
+            chosen.tabComplete();
+          }
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
+          const chosen = paletteItems[paletteSelectedIdx];
+          if (chosen) {
+            chosen.run();
+          } else if (paletteInput.value.trim().startsWith('/')) {
+            closeCommandPalette();
+            runSlashCommand(paletteInput.value);
+          }
         } else if (e.key === 'Escape') {
           closeCommandPalette();
         }
       });
     }
+    $('btn-palette-clear')?.addEventListener('click', () => setPaletteInputAndRender('/'));
     $('command-palette')?.addEventListener('click', (e) => {
       if (e.target.id === 'command-palette') closeCommandPalette();
     });
+
+    bindSettingsEvents();
 
     // Drag & Drop files
     window.addEventListener('dragover', (e) => {
@@ -1414,22 +2261,37 @@ console.log('F(10) =', fibonacci(10));
       if (mod && e.key.toLowerCase() === 's') {
         e.preventDefault();
         saveCurrentFile(false);
+      } else if (mod && e.key === ',') {
+        e.preventDefault();
+        const sm = $('settings-modal');
+        if (sm && sm.hidden) openSettings(state.settingsTab || 'general');
+        else closeSettings();
       } else if (mod && (e.key.toLowerCase() === 'p' || (e.shiftKey && e.key.toLowerCase() === 'p'))) {
         e.preventDefault();
-        openCommandPalette();
+        openCommandPalette('');
       } else if (mod && e.key.toLowerCase() === 'k') {
         const ed = $('editor');
         if (document.activeElement !== ed || ed.selectionStart === ed.selectionEnd) {
           e.preventDefault();
-          openCommandPalette();
+          openCommandPalette('/');
         }
       } else if (mod && e.key === '\\') {
         e.preventDefault();
         toggleSidebar();
+      } else if (!mod && !e.altKey && e.key === '/') {
+        const active = document.activeElement;
+        const tag = active ? active.tagName : '';
+        const isEditable = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || active?.isContentEditable;
+        const anyModalOpen = !$('command-palette')?.hidden || !$('settings-modal')?.hidden;
+        if (!isEditable && !anyModalOpen) {
+          e.preventDefault();
+          e.stopPropagation();
+          requestAnimationFrame(() => openCommandPalette('/'));
+        }
       } else if (e.key === 'Escape') {
         closeCommandPalette();
+        closeSettings();
         if ($('image-lightbox')) $('image-lightbox').hidden = true;
-        if ($('theme-drawer')) $('theme-drawer').hidden = true;
       }
     });
   }
@@ -1454,6 +2316,8 @@ console.log('F(10) =', fibonacci(10));
       onImagePaste: handleImagePaste,
     });
 
+    applySettings();
+
     global.MdThemes.bindEvents(() => {
       renderMermaidBlocks();
     });
@@ -1461,19 +2325,20 @@ console.log('F(10) =', fibonacci(10));
     bindResizers();
     bindGlobalUiEvents();
 
-    $('btn-sync-scroll')?.classList.toggle('is-active', state.syncScroll);
-    $('btn-autosave')?.classList.toggle('is-active', state.autosave);
-
     const info = await global.MdApi.detectServer();
     state.serverMode = Boolean(info && info.server_mode);
-    const modeBadge = $('server-mode-badge');
-    if (modeBadge) {
-      modeBadge.textContent = state.serverMode ? '本地工作区已连接' : '离线模式';
-      modeBadge.classList.toggle('is-online', state.serverMode);
-    }
+    const badgeText = state.serverMode ? '本地工作区已连接' : '离线模式';
+    ['server-mode-badge', 'settings-server-status'].forEach((id) => {
+      const badge = $(id);
+      if (badge) {
+        badge.textContent = badgeText;
+        badge.classList.toggle('is-online', state.serverMode);
+      }
+    });
 
     if (state.serverMode) {
       state.workspaceRoot = info.root || '';
+      syncWorkspaceInputs();
       await refreshTree();
       const lastFile = localStorage.getItem(LS_KEYS.lastFile);
       const flat = flattenFiles(state.tree);
@@ -1506,5 +2371,8 @@ console.log('F(10) =', fibonacci(10));
     saveCurrentFile,
     exportHtml,
     exportMarkdown,
+    openCommandPalette,
+    openSettings,
+    runSlashCommand,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -19,6 +19,11 @@
     let typewriterEnabled = false;
     let findMatches = [];
     let currentMatchIdx = -1;
+    const options = {
+      tabSize: 2,
+      autoPair: true,
+      smartEnter: true,
+    };
 
     function notifyChange() {
       if (typeof callbacks.onInput === 'function') {
@@ -229,9 +234,10 @@
       const val = textarea.value;
       const start = textarea.selectionStart;
       const end = textarea.selectionEnd;
+      const indent = ' '.repeat(options.tabSize);
 
       if (start === end && !shiftKey) {
-        insertText('  ', start, end, 2, 2);
+        insertText(indent, start, end, indent.length, indent.length);
         return;
       }
 
@@ -239,20 +245,20 @@
       let lineEnd = val.indexOf('\n', end);
       if (lineEnd === -1) lineEnd = val.length;
       const lines = val.slice(lineStart, lineEnd).split('\n');
+      const dedentRe = new RegExp(`^(?:\t| {1,${options.tabSize}})`);
 
       const transformed = lines.map((line) => {
         if (shiftKey) {
-          if (line.startsWith('  ')) return line.slice(2);
-          if (line.startsWith('\t')) return line.slice(1);
-          return line.replace(/^ /, '');
+          return line.replace(dedentRe, '');
         }
-        return '  ' + line;
+        return indent + line;
       });
       const result = transformed.join('\n');
       insertText(result, lineStart, lineEnd, 0, result.length);
     }
 
     function handleSmartEnter(e) {
+      if (!options.smartEnter) return false;
       const start = textarea.selectionStart;
       const end = textarea.selectionEnd;
       if (start !== end) return false;
@@ -317,6 +323,7 @@
     }
 
     function handleAutoPair(e) {
+      if (!options.autoPair) return false;
       const close = PAIR_MAP[e.key];
       if (!close) return false;
       const start = textarea.selectionStart;
@@ -581,6 +588,20 @@
         if (typewriterEnabled) keepCaretCentered();
       },
       isTypewriter: () => typewriterEnabled,
+      setOptions(next = {}) {
+        if (next.tabSize !== undefined) {
+          const ts = Number(next.tabSize) === 4 ? 4 : 2;
+          options.tabSize = ts;
+          textarea.style.tabSize = String(ts);
+        }
+        if (next.autoPair !== undefined) {
+          options.autoPair = Boolean(next.autoPair);
+        }
+        if (next.smartEnter !== undefined) {
+          options.smartEnter = Boolean(next.smartEnter);
+        }
+      },
+      getOptions: () => ({ ...options }),
       setValue(text) {
         textarea.value = String(text || '');
         updateCursorStatus();

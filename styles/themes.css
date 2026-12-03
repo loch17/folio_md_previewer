@@ -6,6 +6,7 @@
   --md-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   --md-mono-family: "JetBrains Mono", "Cascadia Code", Consolas, Menlo, monospace;
   --md-font-size: 16px;
+  --editor-font-size: 14px;
   --md-line-height: 1.75;
   --reading-width: 820px;
   --sidebar-width: 255px;
@@ -244,7 +245,7 @@ body[data-global-theme="claude-light"] #statusbar[data-panel-theme="inherit"] {
 body[data-global-theme="claude-light"] #sidebar[data-panel-theme="inherit"] {
   --panel-bg: #F0EEE6;
 }
-body[data-global-theme="claude-light"] #theme-drawer,
+body[data-global-theme="claude-light"] .settings-card,
 body[data-global-theme="claude-light"] .modal-card,
 body[data-global-theme="claude-light"] #find-bar {
   --panel-bg: #FFFFFF;
@@ -257,7 +258,7 @@ body[data-global-theme="claude-dark"] #statusbar[data-panel-theme="inherit"] {
 body[data-global-theme="claude-dark"] #sidebar[data-panel-theme="inherit"] {
   --panel-bg: #2C2C2C;
 }
-body[data-global-theme="claude-dark"] #theme-drawer,
+body[data-global-theme="claude-dark"] .settings-card,
 body[data-global-theme="claude-dark"] .modal-card,
 body[data-global-theme="claude-dark"] #find-bar {
   --panel-bg: #363636;
