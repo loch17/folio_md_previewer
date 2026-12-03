@@ -366,14 +366,14 @@ fn api_search_workspace(
 }
 
 #[tauri::command]
-fn api_hibernate(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+async fn api_hibernate(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     state.allow_exit.store(false, Ordering::SeqCst);
     close_all_windows_to_hibernate(&app);
     Ok(())
 }
 
 #[tauri::command]
-fn api_open_nano(app: AppHandle, state: State<'_, AppState>, file_path: Option<String>) -> Result<(), String> {
+async fn api_open_nano(app: AppHandle, state: State<'_, AppState>, file_path: Option<String>) -> Result<(), String> {
     if let Some(ref f) = file_path {
         if let Ok(mut guard) = state.nano_file.lock() {
             *guard = Some(f.clone());
@@ -389,12 +389,15 @@ fn api_open_nano(app: AppHandle, state: State<'_, AppState>, file_path: Option<S
             },
         );
     }
-    open_or_focus_nano_window(&app);
+    let app_for_main = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        open_or_focus_nano_window(&app_for_main);
+    });
     Ok(())
 }
 
 #[tauri::command]
-fn api_open_main_with_file(app: AppHandle, state: State<'_, AppState>, file_path: Option<String>) -> Result<(), String> {
+async fn api_open_main_with_file(app: AppHandle, state: State<'_, AppState>, file_path: Option<String>) -> Result<(), String> {
     if let Some(ref f) = file_path {
         if let Ok(mut guard) = state.initial_file.lock() {
             *guard = Some(f.clone());
@@ -410,12 +413,15 @@ fn api_open_main_with_file(app: AppHandle, state: State<'_, AppState>, file_path
             },
         );
     }
-    open_or_focus_main_window(&app);
+    let app_for_main = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        open_or_focus_main_window(&app_for_main);
+    });
     Ok(())
 }
 
 #[tauri::command]
-fn api_nano_set_always_on_top(app: AppHandle, enabled: bool) -> Result<bool, String> {
+async fn api_nano_set_always_on_top(app: AppHandle, enabled: bool) -> Result<bool, String> {
     if let Some(win) = app.get_webview_window("nano") {
         win.set_always_on_top(enabled)
             .map_err(|e| ApiError::internal(e.to_string()).to_json_string())?;
@@ -424,7 +430,7 @@ fn api_nano_set_always_on_top(app: AppHandle, enabled: bool) -> Result<bool, Str
 }
 
 #[tauri::command]
-fn api_nano_set_size(app: AppHandle, width: f64, height: f64) -> Result<(), String> {
+async fn api_nano_set_size(app: AppHandle, width: f64, height: f64) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("nano") {
         let w = width.clamp(300.0, 1600.0);
         let h = height.clamp(200.0, 1200.0);
