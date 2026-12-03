@@ -159,7 +159,7 @@
         cb.type = 'checkbox';
         cb.className = 'cm-live-task-cb';
         cb.checked = this.checked;
-        cb.title = '点击切换完成状态';
+        cb.title = 'Click to toggle task status';
         cb.addEventListener('mousedown', (e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -189,7 +189,7 @@
       toDOM(view) {
         const wrap = document.createElement(this.displayMode ? 'div' : 'span');
         wrap.className = this.displayMode ? 'cm-live-math-block' : 'cm-live-math-inline';
-        wrap.title = '点击编辑公式源码';
+        wrap.title = 'Click to edit formula source';
         if (global.katex && typeof global.katex.renderToString === 'function') {
           try {
             wrap.innerHTML = global.katex.renderToString(this.expr, {
@@ -230,14 +230,14 @@
       toDOM(view) {
         const box = document.createElement('div');
         box.className = 'cm-live-mermaid';
-        box.title = '点击编辑 Mermaid 源码';
+        box.title = 'Click to edit Mermaid source';
 
         const key = `${isPreviewDarkEnv() ? 'd' : 'l'}:${hashText(this.code)}`;
         const cached = mermaidSvgCache.get(key);
         if (cached) {
           box.innerHTML = cached;
         } else if (global.mermaid && typeof global.mermaid.render === 'function') {
-          box.innerHTML = '<div class="cm-live-mermaid-loading">渲染 Mermaid 图表中…</div>';
+          box.innerHTML = '<div class="cm-live-mermaid-loading">Rendering Mermaid diagram…</div>';
           try {
             global.mermaid.initialize({
               startOnLoad: false,
@@ -256,7 +256,7 @@
             })
             .catch((err) => {
               if (box.isConnected) {
-                box.innerHTML = `<pre class="mermaid-error">Mermaid 语法错误：${String(err?.message || err)}</pre>`;
+                box.innerHTML = `<pre class="mermaid-error">Mermaid syntax error: ${String(err?.message || err)}</pre>`;
               }
             });
         } else {
@@ -292,7 +292,7 @@
       toDOM(view) {
         const box = document.createElement('div');
         box.className = 'cm-live-table markdown-body';
-        box.title = '点击表格编辑 Markdown 源码';
+        box.title = 'Click table to edit Markdown source';
         if (global.MdParser && typeof global.MdParser.parseMarkdown === 'function') {
           try {
             box.innerHTML = global.MdParser.parseMarkdown(this.raw, {});
@@ -330,7 +330,7 @@
       toDOM(view) {
         const span = document.createElement('span');
         span.className = 'cm-live-image-wrap';
-        span.title = '点击编辑图片 Markdown';
+        span.title = 'Click to edit image Markdown';
 
         const img = document.createElement('img');
         img.className = 'cm-live-image';
@@ -373,7 +373,7 @@
         a.className = 'cm-live-link';
         a.href = this.url || '#';
         a.textContent = this.label || this.url;
-        a.title = `${this.url}（点击编辑源码；Ctrl+点击打开链接）`;
+        a.title = `${this.url} (Click to edit source; Ctrl+Click to open link)`;
         a.addEventListener('mousedown', (e) => {
           if (e.ctrlKey || e.metaKey) {
             e.preventDefault();

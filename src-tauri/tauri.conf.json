@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Markdown Work",
-  "version": "2.0.0",
-  "identifier": "com.edgeai.markdown-work",
+  "productName": "Folio",
+  "version": "2.1.0",
+  "identifier": "com.edgeai.folio",
   "build": {
     "frontendDist": "dist"
   },

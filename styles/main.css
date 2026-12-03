@@ -240,6 +240,17 @@ select {
   flex-shrink: 0;
 }
 
+.tb-btn.tb-icon-btn {
+  width: 30px;
+  padding: 0;
+  justify-content: center;
+}
+
+.tb-btn.tb-icon-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
 .segmented {
   display: inline-flex;
   border: 1px solid var(--panel-border);
@@ -771,11 +782,9 @@ select {
   font-weight: 600;
 }
 
-/* Focus Mode */
-body.focus-mode #sidebar,
-body.focus-mode #resizer-sidebar,
-body.focus-mode .format-bar,
-body.focus-mode #statusbar {
+/* Zen Mode — hides format bar & status bar; sidebar stays toggleable via Ctrl+\ or button */
+body.zen-mode .format-bar,
+body.zen-mode #statusbar {
   display: none !important;
 }
 

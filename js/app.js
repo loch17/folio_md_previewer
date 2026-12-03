@@ -1,47 +1,47 @@
 /**
- * js/app.js — Typora-grade Markdown Work workbench orchestrator.
+ * js/app.js — Typora-grade Folio workbench orchestrator.
  */
 (function (global) {
   'use strict';
 
   const DEFAULT_DRAFT = `---
-title: Markdown Work 工作台指南
+title: Folio Workspace Guide
 author: EdgeAI Workbench
-theme: Claude Light / Dark Dimmed
+theme: Claude Light / Dimmed
 tags: [Markdown, Typora-Grade, Offline-First]
 ---
 
-# Markdown Work 工作台指南
+# Folio Workspace Guide
 
-欢迎使用重构后的 **Markdown Work**——一套集本地工作区管理、双栏源码/阅读视图、数学公式、流程图与分板块独立配色于一体的 Typora 级本地 Markdown 写作与预览工作台。
+Welcome to **Folio** — a lightweight, local-first Markdown workbench uniting workspace file management, live/split/reading views, KaTeX math, Mermaid diagrams, and per-panel theming.
 
 > [!TIP]
-> 按 \`/\` 或 \`Ctrl+K\` 打开**斜杠命令面板**（如 \`/theme claude-dark\`、\`/split\`、\`/export pdf\`），按 \`Ctrl+,\` 打开**完整 GUI 配置页**，按 \`Ctrl+P\` 快速跳转文件。
+> Press \`/\` or \`Ctrl+K\` to open the **Slash Command Palette** (e.g. \`/theme claude-dark\`, \`/split\`, \`/slip\`), press \`Ctrl+,\` for **Preferences**, or press \`Ctrl+P\` to jump between files.
 
-## 1. 数学公式与排版（KaTeX）
+## 1. Math & Typography (KaTeX)
 
-行内公式示例：质能方程 $E = mc^2$ 与欧拉恒等式 $e^{i\\pi} + 1 = 0$。
+Inline math: mass-energy equivalence $E = mc^2$ and Euler's identity $e^{i\\pi} + 1 = 0$.
 
-块级公式示例（高斯积分）：
+Display math (Gaussian integral):
 
 $$
 \\int_{-\\infty}^{\\infty} e^{-x^2}\\,dx = \\sqrt{\\pi}
 $$
 
-## 2. Mermaid 流程图
+## 2. Mermaid Diagrams
 
 \`\`\`mermaid
 flowchart LR
-  A[Markdown 源码] --> B[marked v15 + KaTeX]
-  B --> C[DOMPurify 安全净化]
+  A[Markdown Source] --> B[marked v15 + KaTeX]
+  B --> C[DOMPurify Sanitize]
   C --> D[highlight.js + Mermaid SVG]
-  D --> E[导出 HTML / 打印 PDF]
+  D --> E[Export HTML / Print PDF]
 \`\`\`
 
-## 3. 代码语法高亮与一键复制
+## 3. Syntax Highlighting & One-Click Copy
 
 \`\`\`javascript
-// 支持按当前主题（Claude Light / Dark 等）自动切换语法配色
+// Syntax palette adapts automatically to your active theme (Claude Light / Dimmed, etc.)
 function fibonacci(n) {
   if (n <= 1) return n;
   let a = 0, b = 1;
@@ -51,26 +51,27 @@ function fibonacci(n) {
 console.log('F(10) =', fibonacci(10));
 \`\`\`
 
-## 4. 交互式任务清单与表格
+## 4. Interactive Checklists & Tables
 
-试着直接点击右侧预览区里的复选框，左侧源码会同步切换 \`[ ]\` / \`[x]\`：
+Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` directly in source:
 
-- [x] 本地目录树直连与原子保存（\`Ctrl+S\`）
-- [x] LaTeX 数学公式 + Mermaid 图表 + 代码高亮
-- [ ] 按 \`Ctrl+,\` 打开设置页，在「主题与板块配色」混搭各板块主题
-- [ ] 双击右侧任意段落反跳左侧对应源码行
+- [x] Direct local folder tree & atomic saves (\`Ctrl+S\`)
+- [x] LaTeX math + Mermaid diagrams + syntax highlighting
+- [ ] Press \`Ctrl+,\` to customize per-panel colors in **Appearance**
+- [ ] Double-click any paragraph in Reading view to jump to its source line
 
-| 快捷键 | 功能说明 | 适用范围 |
+| Shortcut | Action | Scope |
 | :--- | :--- | :--- |
-| \`/\` 或 \`Ctrl+K\` | 打开斜杠命令面板 (\`/command\`) | 全局 |
-| \`Ctrl+P\` | 快速跳转工作区文件与命令 | 全局 |
-| \`Ctrl+,\` | 打开工作台 GUI 设置页 | 全局 |
-| \`Ctrl+S\` | 保存当前文档到磁盘 | 本地服务模式 |
-| \`Ctrl+F\` / \`Ctrl+H\` | 编辑器内查找与替换 | 编辑区 |
-| \`Ctrl+B\` / \`Ctrl+I\` | 加粗 / 斜体 | 编辑区 |
+| \`/\` or \`Ctrl+K\` | Open Slash Command Palette (\`/command\`) | Global |
+| \`Ctrl+P\` | Quick-open workspace files & commands | Global |
+| \`Ctrl+,\` | Open Folio Preferences | Global |
+| \`Ctrl+\\\` | Toggle Sidebar | Global |
+| \`Ctrl+S\` | Save current file to disk | Server / Desktop |
+| \`Ctrl+F\` / \`Ctrl+H\` | Find & Replace | Editor |
+| \`Ctrl+B\` / \`Ctrl+I\` | Bold / Italic | Editor |
 
 > [!NOTE]
-> 如需开启工作区文件树、全文搜索与剪贴板贴图自动存盘，请运行 \`start.ps1\` 或 \`python server.py\`。访问 [Anthropic](https://www.anthropic.com) 了解更多设计灵感。
+> Launch \`Folio.exe\` or \`python server.py\` for full workspace indexing, search, and clipboard image uploads. Inspired by [Anthropic](https://www.anthropic.com).
 `;
 
   const LS_KEYS = {
@@ -99,21 +100,21 @@ console.log('F(10) =', fibonacci(10));
   };
 
   const THEME_META = [
-    { id: 'claude-light', label: 'Claude Light（官方浅色）' },
-    { id: 'claude-dark', label: 'Claude Dark Dimmed（官方暗灰）' },
-    { id: 'light', label: '经典浅色 (Light)' },
-    { id: 'dark', label: '夜间暗夜 (Dark)' },
-    { id: 'sepia', label: '护眼暖纸 (Sepia)' },
-    { id: 'forest', label: '极客墨绿 (Forest)' },
-    { id: 'ocean', label: '深海蓝调 (Ocean)' },
+    { id: 'claude-light', label: 'Claude Light' },
+    { id: 'claude-dark', label: 'Claude Dimmed' },
+    { id: 'light', label: 'Paper White' },
+    { id: 'dark', label: 'Graphite' },
+    { id: 'sepia', label: 'Vellum' },
+    { id: 'forest', label: 'Pine Ink' },
+    { id: 'ocean', label: 'Abyssal' },
   ];
 
   const SETTINGS_TABS = {
-    general: '常规与工作区',
-    editor: '编辑器与写作',
-    typography: '阅读与排版',
-    themes: '主题与板块配色',
-    shortcuts: '快捷命令与键位',
+    general: 'General',
+    editor: 'Editor',
+    typography: 'Typography',
+    themes: 'Appearance',
+    shortcuts: 'Commands',
   };
 
   const state = {
@@ -121,13 +122,14 @@ console.log('F(10) =', fibonacci(10));
     desktopMode: false,
     workspaceRoot: '',
     currentPath: null, // POSIX relative path when editing workspace file
-    currentName: '未命名文档.md',
+    currentName: 'Untitled.md',
     diskMtime: null,
     dirty: false,
     autosave: false,
     viewMode: 'split', // split | preview | editor
     sidebarTab: 'files', // files | outline | search
     sidebarCollapsed: false,
+    preZenSidebarCollapsed: null,
     syncScroll: true,
     focusMode: false,
     settingsTab: 'general',
@@ -241,7 +243,9 @@ console.log('F(10) =', fibonacci(10));
     $('pill-sync')?.classList.toggle('is-active', state.syncScroll);
     $('pill-autosave')?.classList.toggle('is-active', state.autosave);
     $('pill-typewriter')?.classList.toggle('is-active', s.typewriter);
-    $('pill-focus')?.classList.toggle('is-active', state.focusMode);
+    $('pill-zen')?.classList.toggle('is-active', state.focusMode);
+    $('btn-zen')?.classList.toggle('is-active', state.focusMode);
+    $('btn-zen')?.setAttribute('aria-pressed', state.focusMode ? 'true' : 'false');
   }
 
   function applySettings() {
@@ -254,7 +258,8 @@ console.log('F(10) =', fibonacci(10));
     const fmtBar = document.querySelector('.format-bar');
     if (fmtBar) fmtBar.hidden = !s.showFormatBar;
 
-    document.body.classList.toggle('focus-mode', state.focusMode);
+    document.body.classList.remove('focus-mode');
+    document.body.classList.toggle('zen-mode', state.focusMode);
 
     if (editorCtrl) {
       editorCtrl.setLivePreview(s.livePreview);
@@ -347,7 +352,7 @@ console.log('F(10) =', fibonacci(10));
     if (saveBtn) {
       saveBtn.classList.toggle('has-dirty', state.dirty);
     }
-    document.title = `${state.dirty ? '● ' : ''}${state.currentName} — Markdown Work`;
+    document.title = `${state.dirty ? '● ' : ''}${state.currentName} — Folio`;
   }
 
   function updateWordAndReadingStats(text) {
@@ -360,7 +365,7 @@ console.log('F(10) =', fibonacci(10));
     const minutes = Math.max(1, Math.ceil(words / 300));
 
     const wcEl = $('word-count');
-    if (wcEl) wcEl.textContent = `${words} 词 · ${chars} 字 · ${lines} 行 · ~${minutes} 分钟`;
+    if (wcEl) wcEl.textContent = `${words} words · ${chars} chars · ${lines} lines · ~${minutes} min`;
   }
 
   async function renderMermaidBlocks() {
@@ -393,7 +398,7 @@ console.log('F(10) =', fibonacci(10));
         el.innerHTML = res.svg;
         el.classList.add('is-rendered');
       } catch (err) {
-        el.innerHTML = `<pre class="mermaid-error">Mermaid 语法错误：${escapeText(err?.message || String(err))}\n\n${escapeText(code)}</pre>`;
+        el.innerHTML = `<pre class="mermaid-error">Mermaid syntax error: ${escapeText(err?.message || String(err))}\n\n${escapeText(code)}</pre>`;
       }
     }
     scheduleAnchorRebuild();
@@ -414,7 +419,7 @@ console.log('F(10) =', fibonacci(10));
     tocList.innerHTML = '';
 
     if (headings.length === 0) {
-      tocList.innerHTML = '<li class="toc-empty">当前文档暂无标题</li>';
+      tocList.innerHTML = '<li class="toc-empty">No headings in document</li>';
       return;
     }
 
@@ -463,7 +468,7 @@ console.log('F(10) =', fibonacci(10));
       renderOutline(text);
       scheduleAnchorRebuild();
     } catch (err) {
-      preview.innerHTML = `<div class="md-alert md-alert-caution"><div class="md-alert-title">渲染异常</div><div class="md-alert-body">${escapeText(err?.message || String(err))}</div></div>`;
+      preview.innerHTML = `<div class="md-alert md-alert-caution"><div class="md-alert-title">Render Error</div><div class="md-alert-body">${escapeText(err?.message || String(err))}</div></div>`;
     }
     updateWordAndReadingStats(text);
   }
@@ -776,7 +781,7 @@ console.log('F(10) =', fibonacci(10));
       syncWorkspaceInputs();
       renderFileTree();
     } catch (err) {
-      showToast(`刷新目录失败: ${err.message}`, 'error');
+      showToast(`Failed to refresh files: ${err.message}`, 'error');
     }
   }
 
@@ -812,16 +817,16 @@ console.log('F(10) =', fibonacci(10));
     if (!state.serverMode) {
       container.innerHTML =
         '<div class="sidebar-notice">' +
-        '<p><strong>离线单机模式</strong></p>' +
-        '<p>双击打开 HTML 时无本地文件服务；运行 <code>start.ps1</code> 或 <code>python server.py</code> 即可浏览完整工作区、<code>Ctrl+S</code> 直存磁盘、剪贴板自动存图与全文检索。</p>' +
-        '<p>当前仍可使用拖拽打开本地 <code>.md</code>、<code>Ctrl+V</code> 贴图及导出功能。</p>' +
+        '<p><strong>Offline Mode</strong></p>' +
+        '<p>No local file server detected. Run <code>Folio.exe</code> or <code>python server.py</code> to browse workspace folders, save with <code>Ctrl+S</code>, paste images, and search files.</p>' +
+        '<p>Drag-and-drop <code>.md</code> files, inline <code>Ctrl+V</code> image paste, and exports remain available.</p>' +
         '</div>';
       return;
     }
 
     container.innerHTML = '';
     if (!state.tree || state.tree.length === 0) {
-      container.innerHTML = '<div class="toc-empty">工作区暂无 Markdown 文件</div>';
+      container.innerHTML = '<div class="toc-empty">No Markdown files in workspace</div>';
       return;
     }
 
@@ -853,7 +858,7 @@ console.log('F(10) =', fibonacci(10));
       const btnRen = document.createElement('button');
       btnRen.type = 'button';
       btnRen.className = 'tree-action-btn';
-      btnRen.textContent = '重命名';
+      btnRen.textContent = 'Rename';
       btnRen.addEventListener('click', (e) => {
         e.stopPropagation();
         promptRenameEntry(node);
@@ -863,7 +868,7 @@ console.log('F(10) =', fibonacci(10));
       const btnDel = document.createElement('button');
       btnDel.type = 'button';
       btnDel.className = 'tree-action-btn tree-action-danger';
-      btnDel.textContent = '删除';
+      btnDel.textContent = 'Delete';
       btnDel.addEventListener('click', (e) => {
         e.stopPropagation();
         promptDeleteEntry(node);
@@ -899,7 +904,7 @@ console.log('F(10) =', fibonacci(10));
   async function openWorkspaceFile(relPath, skipDirtyPrompt = false) {
     if (!state.serverMode || !relPath) return;
     if (state.dirty && !skipDirtyPrompt && relPath !== state.currentPath) {
-      const ok = window.confirm(`当前文档「${state.currentName}」有未保存修改，确定放弃修改并打开 ${relPath} 吗？`);
+      const ok = window.confirm(`"${state.currentName}" has unsaved changes. Discard them and open ${relPath}?`);
       if (!ok) return;
     }
 
@@ -915,7 +920,7 @@ console.log('F(10) =', fibonacci(10));
       renderFileTree();
       try { localStorage.setItem(LS_KEYS.lastFile, doc.path); } catch (_) {}
     } catch (err) {
-      showToast(`打开失败: ${err.message}`, 'error');
+      showToast(`Open failed: ${err.message}`, 'error');
     }
   }
 
@@ -926,7 +931,7 @@ console.log('F(10) =', fibonacci(10));
     if (!state.serverMode || !state.currentPath) {
       try { localStorage.setItem(LS_KEYS.draft, content); } catch (_) {}
       setDirty(false);
-      showToast(state.serverMode ? '请先在左侧新建或选择工作区文件（已暂存本地草稿）' : '已保存到浏览器草稿箱', 'info');
+      showToast(state.serverMode ? 'Select or create a workspace file first (cached draft locally)' : 'Saved draft to browser storage', 'info');
       return;
     }
 
@@ -935,13 +940,13 @@ console.log('F(10) =', fibonacci(10));
       state.diskMtime = res.mtime;
       setDirty(false);
       hideDiskChangeBanner();
-      showToast(`已保存 ${state.currentPath}`, 'success');
+      showToast(`Saved ${state.currentPath}`, 'success');
     } catch (err) {
       if (err.status === 409) {
-        showDiskChangeBanner('磁盘上的文件已被外部修改，请选择「覆盖保存」或「重新载入」');
-        showToast('保存冲突：文件在磁盘上已被修改', 'error', 4000);
+        showDiskChangeBanner('File modified on disk externally. Choose Overwrite or Reload.');
+        showToast('Save conflict: file modified externally', 'error', 4000);
       } else {
-        showToast(`保存失败: ${err.message}`, 'error');
+        showToast(`Save failed: ${err.message}`, 'error');
       }
     }
   }
@@ -976,12 +981,12 @@ console.log('F(10) =', fibonacci(10));
         if (st.exists && Math.abs(st.mtime - state.diskMtime) > 0.05) {
           if (!state.dirty && state.settings.autoReloadExternal) {
             await openWorkspaceFile(state.currentPath, true);
-            showToast(`检测到外部变更，已自动刷新 ${state.currentName}`, 'info');
+            showToast(`Reloaded external changes: ${state.currentName}`, 'info');
           } else {
             showDiskChangeBanner(
               state.dirty
-                ? '检测到磁盘文件被外部修改，当前编辑区有未保存改动'
-                : '检测到磁盘文件已被外部修改'
+                ? 'External disk change detected with unsaved editor edits'
+                : 'External disk change detected'
             );
           }
         }
@@ -993,10 +998,10 @@ console.log('F(10) =', fibonacci(10));
 
   async function promptCreateEntry(type) {
     if (!state.serverMode) {
-      showToast('离线模式暂不支持新建磁盘文件，请启动 server.py', 'error');
+      showToast('Creating disk files requires desktop mode or server.py', 'error');
       return;
     }
-    const label = type === 'dir' ? '新建文件夹路径（相对工作区）' : '新建 Markdown 文件路径（如 notes/demo.md）';
+    const label = type === 'dir' ? 'New folder path (relative to workspace):' : 'New Markdown file path (e.g. notes/demo.md):';
     const defVal = type === 'dir' ? 'notes' : `note-${new Date().toISOString().slice(0, 10)}.md`;
     const rel = window.prompt(label, defVal);
     if (!rel || !rel.trim()) return;
@@ -1008,14 +1013,14 @@ console.log('F(10) =', fibonacci(10));
       if (type === 'file') {
         await openWorkspaceFile(created.path, true);
       }
-      showToast(`已创建 ${created.path}`, 'success');
+      showToast(`Created ${created.path}`, 'success');
     } catch (err) {
-      showToast(`创建失败: ${err.message}`, 'error');
+      showToast(`Create failed: ${err.message}`, 'error');
     }
   }
 
   async function promptRenameEntry(node) {
-    const nextPath = window.prompt(`重命名「${node.path}」为：`, node.path);
+    const nextPath = window.prompt(`Rename "${node.path}" to:`, node.path);
     if (!nextPath || nextPath.trim() === node.path) return;
     try {
       const res = await global.MdApi.renameEntry(node.path, nextPath.trim());
@@ -1025,14 +1030,14 @@ console.log('F(10) =', fibonacci(10));
         setDirty(state.dirty);
       }
       await refreshTree();
-      showToast(`已重命名为 ${res.new_path}`, 'success');
+      showToast(`Renamed to ${res.new_path}`, 'success');
     } catch (err) {
-      showToast(`重命名失败: ${err.message}`, 'error');
+      showToast(`Rename failed: ${err.message}`, 'error');
     }
   }
 
   async function promptDeleteEntry(node) {
-    const ok = window.confirm(`确定删除「${node.path}」吗？${node.type === 'dir' ? '（仅允许删除空文件夹）' : ''}`);
+    const ok = window.confirm(`Delete "${node.path}"?${node.type === 'dir' ? ' (Only empty folders can be deleted)' : ''}`);
     if (!ok) return;
     try {
       await global.MdApi.deleteEntry(node.path);
@@ -1042,9 +1047,9 @@ console.log('F(10) =', fibonacci(10));
         setDirty(false);
       }
       await refreshTree();
-      showToast(`已删除 ${node.path}`, 'info');
+      showToast(`Deleted ${node.path}`, 'info');
     } catch (err) {
-      showToast(`删除失败: ${err.message}`, 'error');
+      showToast(`Delete failed: ${err.message}`, 'error');
     }
   }
 
@@ -1052,12 +1057,12 @@ console.log('F(10) =', fibonacci(10));
     const box = $('search-results');
     if (!box) return;
     if (!state.serverMode) {
-      box.innerHTML = '<div class="toc-empty">工作区全文搜索需配合 server.py 使用</div>';
+      box.innerHTML = '<div class="toc-empty">Workspace search requires desktop mode or server.py</div>';
       return;
     }
     const q = query.trim();
     if (!q) {
-      box.innerHTML = '<div class="toc-empty">输入关键词搜索工作区 Markdown 文件</div>';
+      box.innerHTML = '<div class="toc-empty">Type keywords to search Markdown files</div>';
       return;
     }
     try {
@@ -1065,7 +1070,7 @@ console.log('F(10) =', fibonacci(10));
       const results = data.results || [];
       box.innerHTML = '';
       if (results.length === 0) {
-        box.innerHTML = '<div class="toc-empty">未找到匹配内容</div>';
+        box.innerHTML = '<div class="toc-empty">No matches found</div>';
         return;
       }
       results.forEach((item) => {
@@ -1085,7 +1090,7 @@ console.log('F(10) =', fibonacci(10));
         box.appendChild(div);
       });
     } catch (err) {
-      box.innerHTML = `<div class="toc-empty">搜索出错: ${escapeText(err.message)}</div>`;
+      box.innerHTML = `<div class="toc-empty">Search failed: ${escapeText(err.message)}</div>`;
     }
   }
 
@@ -1103,14 +1108,14 @@ console.log('F(10) =', fibonacci(10));
             dataUrl
           );
           editorCtrl.insertText(`![image](${uploaded.rel_url})\n`);
-          showToast(`图片已保存到 ${uploaded.workspace_path}`, 'success');
+          showToast(`Saved image to ${uploaded.workspace_path}`, 'success');
           return;
         } catch (err) {
-          showToast(`图片保存失败，改用内联嵌入: ${err.message}`, 'error');
+          showToast(`Image upload failed, embedded inline: ${err.message}`, 'error');
         }
       }
       editorCtrl.insertText(`![image](${dataUrl})\n`);
-      showToast('已内联插入剪贴板图片', 'info');
+      showToast('Inserted clipboard image inline', 'info');
     };
     reader.readAsDataURL(file);
   }
@@ -1132,7 +1137,7 @@ console.log('F(10) =', fibonacci(10));
       return;
     }
     if (!state.serverMode) {
-      showToast('离线模式暂不支持切换工作区，请先运行 server.py', 'error');
+      showToast('Switching workspace requires desktop mode or server.py', 'error');
       return;
     }
     try {
@@ -1141,9 +1146,9 @@ console.log('F(10) =', fibonacci(10));
       state.currentPath = null;
       state.diskMtime = null;
       await refreshTree();
-      showToast(`工作区已切换为 ${res.root}`, 'success');
+      showToast(`Workspace switched to ${res.root}`, 'success');
     } catch (err) {
-      showToast(`切换失败: ${err.message}`, 'error');
+      showToast(`Switch failed: ${err.message}`, 'error');
     }
   }
 
@@ -1159,8 +1164,8 @@ console.log('F(10) =', fibonacci(10));
         name: 'theme',
         aliases: ['t'],
         argsHint: '<preset>',
-        group: '主题',
-        description: '切换全局配色主题',
+        group: 'Appearance',
+        description: 'Switch global color theme',
         needsArg: true,
         argOptions: THEME_META,
         run(arg) {
@@ -1171,31 +1176,31 @@ console.log('F(10) =', fibonacci(10));
           }
           const matched = THEME_META.find((t) => t.id === target || t.label.toLowerCase().includes(target));
           if (!matched) {
-            showToast(`未找到主题 "${arg}"`, 'error');
+            showToast(`Theme not found: "${arg}"`, 'error');
             return;
           }
           global.MdThemes.setGlobalTheme(matched.id);
-          showToast(`已切换主题：${matched.label}`, 'success', 1800);
+          showToast(`Theme switched to ${matched.label}`, 'success', 1800);
         },
       },
       {
         name: 'view',
         aliases: ['mode'],
         argsHint: '<split|preview|editor>',
-        group: '视图',
-        description: '切换工作区视图模式',
+        group: 'View',
+        description: 'Switch workspace view mode',
         needsArg: true,
         argOptions: [
-          { id: 'split', label: '双栏对比模式 (Split)' },
-          { id: 'preview', label: 'Typora 纯阅读模式 (Preview)' },
-          { id: 'editor', label: '纯源码编辑模式 (Editor)' },
+          { id: 'split', label: 'Split View (Split)' },
+          { id: 'preview', label: 'Reading Mode (Read)' },
+          { id: 'editor', label: 'Source Mode (Write)' },
         ],
         run(arg) {
           const v = String(arg || '').trim().toLowerCase();
           if (['split', 'preview', 'editor'].includes(v)) {
             setViewMode(v);
           } else {
-            showToast(`无效视图 "${arg}"，可选 split / preview / editor`, 'error');
+            showToast(`Invalid view "${arg}". Use split, preview, or editor`, 'error');
           }
         },
       },
@@ -1203,32 +1208,32 @@ console.log('F(10) =', fibonacci(10));
         name: 'split',
         aliases: [],
         argsHint: '',
-        group: '视图',
-        description: '切换为双栏对比视图',
+        group: 'View',
+        description: 'Switch to Split view',
         run: () => setViewMode('split'),
       },
       {
-        name: 'preview',
-        aliases: ['read'],
+        name: 'read',
+        aliases: ['preview'],
         argsHint: '',
-        group: '视图',
-        description: '切换为 Typora 纯阅读视图',
+        group: 'View',
+        description: 'Switch to Reading view',
         run: () => setViewMode('preview'),
       },
       {
-        name: 'editor',
-        aliases: ['source'],
+        name: 'write',
+        aliases: ['editor', 'source'],
         argsHint: '',
-        group: '视图',
-        description: '切换为纯源码编辑视图',
+        group: 'View',
+        description: 'Switch to Source view',
         run: () => setViewMode('editor'),
       },
       {
-        name: 'settings',
-        aliases: ['config', 'pref'],
+        name: 'prefs',
+        aliases: ['settings', 'config', 'pref'],
         argsHint: '[tab]',
-        group: '配置',
-        description: '打开工作台 GUI 设置页',
+        group: 'Prefs',
+        description: 'Open Folio Preferences modal',
         needsArg: false,
         argOptions: Object.entries(SETTINGS_TABS).map(([id, label]) => ({ id, label })),
         run(arg) {
@@ -1240,44 +1245,44 @@ console.log('F(10) =', fibonacci(10));
         name: 'export',
         aliases: [],
         argsHint: '<html|md|pdf>',
-        group: '导出',
-        description: '导出为 HTML / Markdown / PDF',
+        group: 'Export',
+        description: 'Export document as HTML, Markdown, or PDF',
         needsArg: true,
         argOptions: [
-          { id: 'html', label: '导出独立 HTML 文档' },
-          { id: 'md', label: '下载 .md 源文件' },
-          { id: 'pdf', label: '打印 / 导出 PDF' },
+          { id: 'html', label: 'Export standalone HTML document' },
+          { id: 'md', label: 'Download .md source file' },
+          { id: 'pdf', label: 'Print / Export PDF' },
         ],
         run(arg) {
           const fmt = String(arg || '').trim().toLowerCase();
           if (fmt === 'html') exportHtml();
           else if (fmt === 'md' || fmt === 'markdown') exportMarkdown();
           else if (fmt === 'pdf' || fmt === 'print') window.print();
-          else showToast(`不支持的导出格式 "${arg}"`, 'error');
+          else showToast(`Unsupported export format "${arg}"`, 'error');
         },
       },
       {
         name: 'print',
         aliases: ['pdf'],
         argsHint: '',
-        group: '导出',
-        description: '打印或导出为 PDF 文档',
+        group: 'Export',
+        description: 'Print or export to PDF',
         run: () => window.print(),
       },
       {
         name: 'save',
         aliases: ['w'],
         argsHint: '',
-        group: '文件',
-        description: '保存当前文档 (Ctrl+S)',
+        group: 'File',
+        description: 'Save current document (Ctrl+S)',
         run: () => saveCurrentFile(false),
       },
       {
         name: 'new',
         aliases: ['touch'],
         argsHint: '[path]',
-        group: '文件',
-        description: '新建 Markdown 文件',
+        group: 'File',
+        description: 'Create a new Markdown file',
         async run(arg) {
           const cleaned = String(arg || '').trim();
           if (!cleaned) {
@@ -1285,7 +1290,7 @@ console.log('F(10) =', fibonacci(10));
             return;
           }
           if (!state.serverMode) {
-            showToast('离线模式暂不支持新建磁盘文件，请启动 server.py', 'error');
+            showToast('Creating disk files requires desktop mode or server.py', 'error');
             return;
           }
           try {
@@ -1293,9 +1298,9 @@ console.log('F(10) =', fibonacci(10));
             const created = await global.MdApi.createEntry(cleaned, 'file', `# ${title}\n\n`);
             await refreshTree();
             await openWorkspaceFile(created.path, true);
-            showToast(`已创建 ${created.path}`, 'success');
+            showToast(`Created ${created.path}`, 'success');
           } catch (err) {
-            showToast(`创建失败: ${err.message}`, 'error');
+            showToast(`Create failed: ${err.message}`, 'error');
           }
         },
       },
@@ -1303,32 +1308,32 @@ console.log('F(10) =', fibonacci(10));
         name: 'open',
         aliases: [],
         argsHint: '',
-        group: '文件',
-        description: '从本机选择并打开 .md 文件',
+        group: 'File',
+        description: 'Open a local .md file from disk',
         run: () => $('file-input')?.click(),
       },
       {
         name: 'sample',
         aliases: ['demo'],
         argsHint: '',
-        group: '文件',
-        description: '载入内置功能演示文档',
+        group: 'File',
+        description: 'Load built-in Folio Workspace Guide',
         run: loadSampleDraft,
       },
       {
         name: 'workspace',
         aliases: ['cd', 'ws'],
         argsHint: '[path]',
-        group: '工作区',
-        description: '切换工作区根目录路径',
+        group: 'Workspace',
+        description: 'Switch workspace root folder',
         run: (arg) => switchWorkspaceByPath(arg),
       },
       {
         name: 'search',
         aliases: ['grep'],
         argsHint: '[query]',
-        group: '工作区',
-        description: '在侧边栏全文检索工作区文件',
+        group: 'Workspace',
+        description: 'Search full text across workspace files',
         run(arg) {
           if (state.sidebarCollapsed) {
             state.sidebarCollapsed = false;
@@ -1346,8 +1351,8 @@ console.log('F(10) =', fibonacci(10));
         name: 'find',
         aliases: [],
         argsHint: '[text]',
-        group: '编辑',
-        description: '在当前文档编辑区查找/替换文本',
+        group: 'Edit',
+        description: 'Find or replace in the current document',
         run(arg) {
           if (state.viewMode === 'preview') setViewMode('split');
           if (editorCtrl) {
@@ -1364,11 +1369,11 @@ console.log('F(10) =', fibonacci(10));
         name: 'sync',
         aliases: [],
         argsHint: '[on|off]',
-        group: '模式',
-        description: '开启或关闭行级双向同步滚动',
+        group: 'Mode',
+        description: 'Toggle line-level bidirectional scroll sync',
         argOptions: [
-          { id: 'on', label: '开启行级同步滚动' },
-          { id: 'off', label: '关闭同步滚动' },
+          { id: 'on', label: 'Enable scroll sync' },
+          { id: 'off', label: 'Disable scroll sync' },
         ],
         run: (arg) => toggleSyncScroll(parseToggleArg(arg, state.syncScroll)),
       },
@@ -1376,11 +1381,11 @@ console.log('F(10) =', fibonacci(10));
         name: 'autosave',
         aliases: [],
         argsHint: '[on|off]',
-        group: '模式',
-        description: '开启或关闭自动保存到磁盘',
+        group: 'Mode',
+        description: 'Toggle automatic disk saving',
         argOptions: [
-          { id: 'on', label: '开启自动保存' },
-          { id: 'off', label: '关闭自动保存' },
+          { id: 'on', label: 'Enable Autosave' },
+          { id: 'off', label: 'Disable Autosave' },
         ],
         run: (arg) => toggleAutosave(parseToggleArg(arg, state.autosave)),
       },
@@ -1388,23 +1393,23 @@ console.log('F(10) =', fibonacci(10));
         name: 'typewriter',
         aliases: ['tw'],
         argsHint: '[on|off]',
-        group: '模式',
-        description: '开启或关闭打字机居中模式',
+        group: 'Mode',
+        description: 'Toggle Typewriter centered scrolling',
         argOptions: [
-          { id: 'on', label: '开启打字机居中模式' },
-          { id: 'off', label: '关闭打字机模式' },
+          { id: 'on', label: 'Enable Typewriter scrolling' },
+          { id: 'off', label: 'Disable Typewriter scrolling' },
         ],
         run: (arg) => toggleTypewriter(parseToggleArg(arg, state.settings.typewriter)),
       },
       {
-        name: 'focus',
-        aliases: [],
+        name: 'zen',
+        aliases: ['focus'],
         argsHint: '[on|off]',
-        group: '模式',
-        description: '开启或关闭沉浸专注模式',
+        group: 'Mode',
+        description: 'Toggle distraction-free Zen mode',
         argOptions: [
-          { id: 'on', label: '开启专注模式' },
-          { id: 'off', label: '退出专注模式' },
+          { id: 'on', label: 'Enter Zen mode' },
+          { id: 'off', label: 'Exit Zen mode' },
         ],
         run: (arg) => toggleFocusMode(parseToggleArg(arg, state.focusMode)),
       },
@@ -1412,11 +1417,11 @@ console.log('F(10) =', fibonacci(10));
         name: 'sidebar',
         aliases: [],
         argsHint: '[on|off]',
-        group: '视图',
-        description: '展开或折叠左侧边栏',
+        group: 'View',
+        description: 'Expand or collapse the left sidebar',
         argOptions: [
-          { id: 'on', label: '展开侧边栏' },
-          { id: 'off', label: '折叠侧边栏' },
+          { id: 'on', label: 'Show sidebar' },
+          { id: 'off', label: 'Collapse sidebar' },
         ],
         run(arg) {
           const wantVisible = arg ? parseToggleArg(arg, !state.sidebarCollapsed) : state.sidebarCollapsed;
@@ -1429,47 +1434,47 @@ console.log('F(10) =', fibonacci(10));
         name: 'formatbar',
         aliases: ['toolbar'],
         argsHint: '[on|off]',
-        group: '编辑',
-        description: '显示或隐藏编辑区顶部格式工具栏',
+        group: 'Edit',
+        description: 'Show or hide formatting toolbar',
         argOptions: [
-          { id: 'on', label: '显示格式快捷栏' },
-          { id: 'off', label: '隐藏格式快捷栏' },
+          { id: 'on', label: 'Show format bar' },
+          { id: 'off', label: 'Hide format bar' },
         ],
         run(arg) {
           const next = parseToggleArg(arg, state.settings.showFormatBar);
           updateSetting('showFormatBar', next);
-          showToast(next ? '已显示格式快捷栏' : '已隐藏格式快捷栏', 'info', 1600);
+          showToast(next ? 'Format bar shown' : 'Format bar hidden', 'info', 1600);
         },
       },
       {
         name: 'live',
         aliases: ['wysiwyg', 'rich'],
         argsHint: '[on|off]',
-        group: '模式',
-        description: '开启或关闭即时渲染所见即所得 (CM6 Live Preview)',
+        group: 'Mode',
+        description: 'Toggle Live Preview WYSIWYG editing (CM6)',
         argOptions: [
-          { id: 'on', label: '开启即时渲染模式' },
-          { id: 'off', label: '切回纯文本源码模式' },
+          { id: 'on', label: 'Enable Live Preview' },
+          { id: 'off', label: 'Switch to Raw Source' },
         ],
         run: (arg) => toggleLivePreview(parseToggleArg(arg, state.settings.livePreview)),
       },
       {
-        name: 'nano',
-        aliases: ['shorthand', 'quick', 'note'],
+        name: 'slip',
+        aliases: ['nano', 'shorthand', 'quick', 'note'],
         argsHint: '',
-        group: '视图',
-        description: '打开独立 Nano 速记置顶窗',
+        group: 'View',
+        description: 'Open floating Folio Slip quick-note window',
         run: () => global.MdApi.openNanoWindow(null),
       },
       {
         name: 'hibernate',
         aliases: ['tray', 'sleep'],
         argsHint: '',
-        group: '模式',
-        description: '销毁窗口并休眠到系统托盘释放内存（桌面独立版）',
+        group: 'Mode',
+        description: 'Destroy windows and hibernate to system tray (Desktop)',
         run() {
           if (!state.desktopMode) {
-            showToast('仅桌面独立版 (.exe) 支持休眠到系统托盘', 'info');
+            showToast('System tray hibernation is available in Desktop mode (Folio.exe)', 'info');
             return;
           }
           global.MdApi.hibernateWindow();
@@ -1479,19 +1484,19 @@ console.log('F(10) =', fibonacci(10));
         name: 'reset',
         aliases: [],
         argsHint: '',
-        group: '配置',
-        description: '重置主题与排版配色为默认',
+        group: 'Prefs',
+        description: 'Reset theme and typography presets to defaults',
         run() {
           global.MdThemes.resetAll();
-          showToast('已重置主题与排版配置', 'info');
+          showToast('Reset themes & typography to defaults', 'info');
         },
       },
       {
         name: 'help',
         aliases: ['?'],
         argsHint: '',
-        group: '配置',
-        description: '查看斜杠命令清单与快捷键列表',
+        group: 'Prefs',
+        description: 'View all slash commands & keyboard shortcuts',
         run: () => openSettings('shortcuts'),
       },
     ];
@@ -1513,7 +1518,7 @@ console.log('F(10) =', fibonacci(10));
     const arg = spaceIdx === -1 ? '' : body.slice(spaceIdx + 1).trim();
     const cmd = findSlashCommand(cmdName);
     if (!cmd) {
-      showToast(`未知命令 /${cmdName}，输入 /help 查看所有命令`, 'error');
+      showToast(`Unknown command /${cmdName}. Run /help to list commands.`, 'error');
       return false;
     }
     cmd.run(arg);
@@ -1574,8 +1579,8 @@ console.log('F(10) =', fibonacci(10));
         const q = afterSlash.toLowerCase();
         if (hintBar) {
           hintBar.textContent = q
-            ? `斜杠命令过滤："/${q}" — 按 Tab 补全，Enter 执行`
-            : 'Claude Code 斜杠命令模式 — 输入命令名过滤，或点击直接执行';
+            ? `Filtering commands: "/${q}" — Tab to complete, Enter to run`
+            : 'Slash command mode — type to filter, or click to run';
         }
         const matched = cmds.filter((c) =>
           !q ||
@@ -1609,7 +1614,7 @@ console.log('F(10) =', fibonacci(10));
         const cmd = findSlashCommand(cmdToken);
 
         if (!cmd) {
-          if (hintBar) hintBar.textContent = `未找到命令 /${cmdToken}`;
+          if (hintBar) hintBar.textContent = `Unknown command /${cmdToken}`;
           entries = [];
         } else if (cmd.argOptions && cmd.argOptions.length > 0) {
           if (hintBar) {
@@ -1634,7 +1639,7 @@ console.log('F(10) =', fibonacci(10));
           }));
         } else {
           if (hintBar) {
-            hintBar.textContent = `/${cmd.name} ${cmd.argsHint || ''} — 按 Enter 执行`;
+            hintBar.textContent = `/${cmd.name} ${cmd.argsHint || ''} — Press Enter to run`;
           }
           entries = [
             {
@@ -1657,15 +1662,15 @@ console.log('F(10) =', fibonacci(10));
     } else {
       const q = raw.trim().toLowerCase();
       if (hintBar) {
-        hintBar.textContent = '快速跳转工作区文件与命令 · 输入 / 进入斜杠命令模式';
+        hintBar.textContent = 'Jump to workspace files & commands · Type / for slash commands';
       }
       const fileItems = state.serverMode
         ? flattenFiles(state.tree).map((f) => ({
             kind: 'file',
-            group: '文件',
+            group: 'Files',
             cmdLabel: f.path,
             argsHint: '',
-            desc: '打开工作区文档',
+            desc: 'Open workspace file',
             run() {
               closeCommandPalette();
               openWorkspaceFile(f.path);
@@ -1706,7 +1711,7 @@ console.log('F(10) =', fibonacci(10));
 
     listEl.innerHTML = '';
     if (paletteItems.length === 0) {
-      listEl.innerHTML = `<li class="toc-empty">${isSlash ? '无匹配斜杠命令，输入 /help 查看帮助' : '无匹配文件或命令'}</li>`;
+      listEl.innerHTML = `<li class="toc-empty">${isSlash ? 'No matching slash command. Try /help' : 'No matching files or commands'}</li>`;
       return;
     }
 
@@ -1753,7 +1758,7 @@ console.log('F(10) =', fibonacci(10));
 
     container.innerHTML = '';
     if (cmds.length === 0) {
-      container.innerHTML = '<div class="toc-empty">无匹配斜杠命令</div>';
+      container.innerHTML = '<div class="toc-empty">No matching slash commands</div>';
       return;
     }
 
@@ -1769,7 +1774,7 @@ console.log('F(10) =', fibonacci(10));
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'mini-btn';
-      btn.textContent = '运行';
+      btn.textContent = 'Run';
       btn.addEventListener('click', () => {
         closeSettings();
         if (c.needsArg) {
@@ -1816,14 +1821,14 @@ console.log('F(10) =', fibonacci(10));
   }
 
   function loadSampleDraft() {
-    if (state.dirty && !window.confirm('当前有未保存内容，确定载入功能示例文档吗？')) return;
+    if (state.dirty && !window.confirm('You have unsaved edits. Replace them with the workspace guide?')) return;
     state.currentPath = null;
-    state.currentName = '示例指南.md';
+    state.currentName = 'Workspace Guide.md';
     state.diskMtime = null;
     editorCtrl.setValue(DEFAULT_DRAFT);
     setDirty(false);
     updatePreviewNow();
-    showToast('已载入示例指南文档', 'info', 1800);
+    showToast('Loaded Folio Workspace Guide', 'info', 1800);
   }
 
   // --- View & Mode Toggles ---
@@ -1860,32 +1865,46 @@ console.log('F(10) =', fibonacci(10));
   function toggleSyncScroll(forceVal) {
     const next = typeof forceVal === 'boolean' ? forceVal : !state.syncScroll;
     updateSetting('syncScroll', next);
-    showToast(next ? '已开启行级双向同步滚动' : '已关闭同步滚动', 'info', 1600);
+    showToast(next ? 'Scroll sync enabled' : 'Scroll sync disabled', 'info', 1600);
   }
 
   function toggleAutosave(forceVal) {
     const next = typeof forceVal === 'boolean' ? forceVal : !state.autosave;
     updateSetting('autosave', next);
-    showToast(next ? '已开启自动保存' : '已关闭自动保存', 'info', 1600);
+    showToast(next ? 'Autosave enabled' : 'Autosave disabled', 'info', 1600);
   }
 
   function toggleFocusMode(forceVal) {
     const next = typeof forceVal === 'boolean' ? forceVal : !state.focusMode;
+    const prev = state.focusMode;
+    if (next && !prev) {
+      state.preZenSidebarCollapsed = state.sidebarCollapsed;
+      if (!state.sidebarCollapsed) {
+        state.sidebarCollapsed = true;
+        applyLayoutVars();
+      }
+    } else if (!next && prev) {
+      if (typeof state.preZenSidebarCollapsed === 'boolean') {
+        state.sidebarCollapsed = state.preZenSidebarCollapsed;
+        state.preZenSidebarCollapsed = null;
+        applyLayoutVars();
+      }
+    }
     updateSetting('focusMode', next);
-    showToast(next ? '已进入专注模式' : '已退出专注模式', 'info', 1600);
+    showToast(next ? 'Entered Zen mode' : 'Exited Zen mode', 'info', 1600);
   }
 
   function toggleLivePreview(forceVal) {
     const next = typeof forceVal === 'boolean' ? forceVal : !state.settings.livePreview;
     updateSetting('livePreview', next);
-    showToast(next ? '已开启 CM6 即时渲染所见即所得' : '已切换为纯源码模式', 'info', 1600);
+    showToast(next ? 'Live WYSIWYG preview enabled' : 'Raw Markdown source mode', 'info', 1600);
   }
 
   function toggleTypewriter(forceVal) {
     if (!editorCtrl) return;
     const next = typeof forceVal === 'boolean' ? forceVal : !state.settings.typewriter;
     updateSetting('typewriter', next);
-    showToast(next ? '已开启打字机居中模式' : '已关闭打字机模式', 'info', 1600);
+    showToast(next ? 'Typewriter scrolling enabled' : 'Typewriter scrolling disabled', 'info', 1600);
   }
 
   // --- Exports ---
@@ -1908,7 +1927,7 @@ console.log('F(10) =', fibonacci(10));
 
     const title = escapeText(state.currentName.replace(/\.[^.]+$/, ''));
     const htmlOut = `<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -1947,7 +1966,7 @@ console.log('F(10) =', fibonacci(10));
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
-    showToast('已导出独立 HTML 文件', 'success');
+    showToast('Exported standalone HTML file', 'success');
   }
 
   function exportMarkdown() {
@@ -1961,7 +1980,7 @@ console.log('F(10) =', fibonacci(10));
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
-    showToast('已导出 Markdown 源文件', 'success');
+    showToast('Exported Markdown source file', 'success');
   }
 
   // --- Resizers ---
@@ -2061,7 +2080,7 @@ console.log('F(10) =', fibonacci(10));
     $('setting-live-preview')?.addEventListener('change', (e) => updateSetting('livePreview', e.target.checked));
     $('setting-sync-scroll')?.addEventListener('change', (e) => updateSetting('syncScroll', e.target.checked));
     $('setting-typewriter')?.addEventListener('change', (e) => updateSetting('typewriter', e.target.checked));
-    $('setting-focus-mode')?.addEventListener('change', (e) => updateSetting('focusMode', e.target.checked));
+    $('setting-focus-mode')?.addEventListener('change', (e) => toggleFocusMode(e.target.checked));
     $('setting-format-bar')?.addEventListener('change', (e) => updateSetting('showFormatBar', e.target.checked));
     $('setting-editor-font-size')?.addEventListener('input', (e) => {
       updateSetting('editorFontSize', Number(e.target.value) || 14);
@@ -2085,12 +2104,12 @@ console.log('F(10) =', fibonacci(10));
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'markdown-work-config.json';
+      a.download = 'folio-config.json';
       document.body.appendChild(a);
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-      showToast('已导出工作台配置 JSON', 'success');
+      showToast('Exported Folio config JSON', 'success');
     });
     $('btn-import-config')?.addEventListener('click', () => $('config-file-input')?.click());
     $('config-file-input')?.addEventListener('change', (e) => {
@@ -2114,22 +2133,22 @@ console.log('F(10) =', fibonacci(10));
             applyLayoutVars();
             saveLayoutPrefs();
           }
-          showToast('配置已成功导入并应用', 'success');
+          showToast('Imported and applied config', 'success');
         } catch (err) {
-          showToast(`配置解析失败: ${err.message}`, 'error');
+          showToast(`Config parse failed: ${err.message}`, 'error');
         }
       };
       reader.readAsText(f);
       e.target.value = '';
     });
     $('btn-reset-all-settings')?.addEventListener('click', () => {
-      if (!window.confirm('确定恢复所有工作台设置、主题配色与排版为默认值吗？')) return;
+      if (!window.confirm('Reset all Folio preferences, themes, and typography to defaults?')) return;
       state.settings = { ...DEFAULT_SETTINGS };
       saveSettings();
       applySettings();
       setViewMode(DEFAULT_SETTINGS.defaultViewMode);
       global.MdThemes.resetAll();
-      showToast('已恢复全部默认配置', 'info');
+      showToast('Restored all default preferences', 'info');
     });
   }
 
@@ -2138,13 +2157,14 @@ console.log('F(10) =', fibonacci(10));
     $('btn-toggle-sidebar')?.addEventListener('click', toggleSidebar);
     $('btn-save')?.addEventListener('click', () => saveCurrentFile(false));
     $('btn-command-palette')?.addEventListener('click', () => openCommandPalette('/'));
+    $('btn-nano')?.addEventListener('click', () => global.MdApi?.openNanoWindow(null));
+    $('btn-zen')?.addEventListener('click', () => toggleFocusMode());
 
     $('pill-live')?.addEventListener('click', () => toggleLivePreview());
-    $('btn-nano')?.addEventListener('click', () => global.MdApi?.openNanoWindow(null));
     $('pill-sync')?.addEventListener('click', () => toggleSyncScroll());
     $('pill-autosave')?.addEventListener('click', () => toggleAutosave());
     $('pill-typewriter')?.addEventListener('click', () => toggleTypewriter());
-    $('pill-focus')?.addEventListener('click', () => toggleFocusMode());
+    $('pill-zen')?.addEventListener('click', () => toggleFocusMode());
 
     $('file-input')?.addEventListener('change', (e) => {
       const f = e.target.files?.[0];
@@ -2157,7 +2177,7 @@ console.log('F(10) =', fibonacci(10));
         editorCtrl.setValue(String(ev.target?.result || ''));
         setDirty(false);
         updatePreviewNow();
-        showToast(`已载入本地文件 ${f.name}`, 'success');
+        showToast(`Loaded local file ${f.name}`, 'success');
       };
       reader.readAsText(f);
       e.target.value = '';
@@ -2201,8 +2221,8 @@ console.log('F(10) =', fibonacci(10));
           const codeEl = copyBtn.closest('.code-block')?.querySelector('pre code');
           if (codeEl && navigator.clipboard) {
             navigator.clipboard.writeText(codeEl.textContent || '').then(() => {
-              copyBtn.textContent = '已复制 ✓';
-              setTimeout(() => { copyBtn.textContent = '复制'; }, 1500);
+              copyBtn.textContent = 'Copied ✓';
+              setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1500);
             }).catch(() => {});
           }
           return;
@@ -2338,7 +2358,7 @@ console.log('F(10) =', fibonacci(10));
         editorCtrl.setValue(String(ev.target?.result || ''));
         setDirty(false);
         updatePreviewNow();
-        showToast(`已载入 ${file.name}`, 'success');
+        showToast(`Loaded ${file.name}`, 'success');
       };
       reader.readAsText(file);
     });
@@ -2442,8 +2462,8 @@ console.log('F(10) =', fibonacci(10));
     }
 
     const badgeText = state.desktopMode
-      ? '桌面独立版'
-      : (state.serverMode ? '本地工作区已连接' : '离线模式');
+      ? 'Desktop'
+      : (state.serverMode ? 'Connected' : 'Offline Mode');
     const settingsStatus = $('settings-server-status');
     if (settingsStatus) {
       settingsStatus.textContent = badgeText;

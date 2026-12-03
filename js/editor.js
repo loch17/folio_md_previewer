@@ -189,7 +189,7 @@
       notifyChange();
     }
 
-    function wrapSelection(prefix, suffix, placeholderText = '文本') {
+    function wrapSelection(prefix, suffix, placeholderText = 'text') {
       const { start, end } = getSelectionOffsets();
       const selected = getValue().slice(start, end);
       if (selected) {
@@ -226,19 +226,19 @@
 
       switch (action) {
         case 'bold':
-          wrapSelection('**', '**', '加粗文本');
+          wrapSelection('**', '**', 'Bold text');
           break;
         case 'italic':
-          wrapSelection('*', '*', '斜体文本');
+          wrapSelection('*', '*', 'Italic text');
           break;
         case 'strike':
-          wrapSelection('~~', '~~', '删除线');
+          wrapSelection('~~', '~~', 'Strikethrough');
           break;
         case 'inlineCode':
           wrapSelection('`', '`', 'code');
           break;
         case 'codeBlock': {
-          const inner = sel || '// 在此编写代码';
+          const inner = sel || '// Write code here';
           const block = `\n\`\`\`javascript\n${inner}\n\`\`\`\n`;
           insertText(block, start, end, 4, 14);
           break;
@@ -275,13 +275,13 @@
           if (sel) {
             insertText(`[${sel}](https://)`, start, end, sel.length + 3, sel.length + 11);
           } else {
-            insertText('[链接标题](https://)', start, end, 1, 5);
+            insertText('[Link title](https://)', start, end, 1, 11);
           }
           break;
         }
         case 'table': {
-          const tpl = '\n| 列1 | 列2 | 列3 |\n| :--- | :--- | :--- |\n| 内容 | 内容 | 内容 |\n';
-          insertText(tpl, start, end, 3, 5);
+          const tpl = '\n| Col 1 | Col 2 | Col 3 |\n| :--- | :--- | :--- |\n| Cell | Cell | Cell |\n';
+          insertText(tpl, start, end, 3, 8);
           break;
         }
         case 'math': {
@@ -291,7 +291,7 @@
           break;
         }
         case 'mermaid': {
-          const tpl = '\n```mermaid\ngraph LR\n  A[开始] --> B[处理]\n  B --> C[完成]\n```\n';
+          const tpl = '\n```mermaid\ngraph LR\n  A[Start] --> B[Process]\n  B --> C[Done]\n```\n';
           insertText(tpl, start, end, 12, tpl.length - 5);
           break;
         }

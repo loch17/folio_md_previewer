@@ -108,7 +108,7 @@ where
             start_in_tray = true;
             continue;
         }
-        if s == "--nano" {
+        if s == "--slip" || s == "--nano" {
             start_nano = true;
             continue;
         }
@@ -176,7 +176,7 @@ fn open_or_focus_main_window(app: &AppHandle) {
     }
 
     let Ok(win) = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-        .title("Markdown Work")
+        .title("Folio")
         .inner_size(1280.0, 820.0)
         .min_inner_size(860.0, 560.0)
         .center()
@@ -202,7 +202,7 @@ fn open_or_focus_nano_window(app: &AppHandle) {
     }
 
     let Ok(win) = WebviewWindowBuilder::new(app, "nano", WebviewUrl::App("nano.html".into()))
-        .title("Nano Shorthand — Markdown Work")
+        .title("Folio Slip")
         .inner_size(460.0, 580.0)
         .min_inner_size(320.0, 220.0)
         .always_on_top(true)
@@ -602,17 +602,17 @@ fn main() {
             })
         })
         .setup(move |app| {
-            let show_item = MenuItem::with_id(app, "show", "打开 Markdown Work 主窗口", true, None::<&str>)?;
-            let nano_item = MenuItem::with_id(app, "nano", "打开 Nano 速记窗", true, None::<&str>)?;
-            let hibernate_item = MenuItem::with_id(app, "hibernate", "休眠全部窗口（释放内存）", true, None::<&str>)?;
+            let show_item = MenuItem::with_id(app, "show", "Open Folio", true, None::<&str>)?;
+            let nano_item = MenuItem::with_id(app, "nano", "Open Slip", true, None::<&str>)?;
+            let hibernate_item = MenuItem::with_id(app, "hibernate", "Hibernate All (Free Memory)", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
-            let quit_item = MenuItem::with_id(app, "quit", "彻底退出", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Quit Folio", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show_item, &nano_item, &hibernate_item, &sep, &quit_item])?;
 
             let tray_icon = tauri::include_image!("icons/32x32.png");
             TrayIconBuilder::with_id("main-tray")
                 .icon(tray_icon)
-                .tooltip("Markdown Work（点击打开）")
+                .tooltip("Folio — Click to open")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_tray_icon_event(|tray, event| {

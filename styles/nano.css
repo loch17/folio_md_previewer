@@ -125,6 +125,10 @@ html, body {
 }
 
 .nano-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   height: 25px;
   padding: 0 8px;
   border-radius: 5px;
@@ -137,6 +141,25 @@ html, body {
   cursor: pointer;
   white-space: nowrap;
   transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.nano-btn.nano-icon-btn {
+  width: 25px;
+  padding: 0;
+}
+
+.nano-btn.nano-icon-btn svg {
+  width: 14px;
+  height: 14px;
+  transition: transform 0.15s ease;
+}
+
+.nano-shell.is-compact .nano-btn.nano-icon-btn svg {
+  transform: rotate(180deg);
+}
+
+.nano-shell.is-compact .nano-strip {
+  display: none;
 }
 
 .nano-btn:hover {

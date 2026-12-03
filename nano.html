@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Nano Shorthand — Markdown Work</title>
+  <title>Folio Slip</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg?v=1">
   <link rel="stylesheet" href="vendor/katex/katex.min.css">
   <link rel="stylesheet" href="styles/themes.css">
@@ -16,31 +16,32 @@
       <!-- Compact Top Header -->
       <header class="nano-header">
         <div class="nano-header-left">
-          <span class="nano-badge">Nano</span>
-          <select id="nano-file-select" class="nano-file-select" title="切换速记文档"></select>
-          <span id="nano-dirty-dot" class="nano-dirty-dot" hidden title="有未保存修改">●</span>
+          <span class="nano-badge">Slip</span>
+          <select id="nano-file-select" class="nano-file-select" title="Switch quick note file"></select>
+          <span id="nano-dirty-dot" class="nano-dirty-dot" hidden title="Unsaved changes">●</span>
         </div>
         <div class="nano-header-right">
-          <button id="btn-nano-pin" class="nano-btn is-active" type="button" title="窗口常驻前台置顶 (Alt+T)">置顶</button>
-          <button id="btn-nano-open-main" class="nano-btn" type="button" title="在主工作台打开此文档">↗ 主窗</button>
+          <button id="btn-nano-pin" class="nano-btn is-active" type="button" title="Keep window always on top (Alt+T)">Pinned</button>
+          <button id="btn-nano-compact" class="nano-btn nano-icon-btn" type="button" title="Collapse control strip (Alt+C)" aria-label="Collapse control strip">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
+          </button>
+          <button id="btn-nano-open-main" class="nano-btn" type="button" title="Open in Folio workbench">Expand ↗</button>
         </div>
       </header>
 
-      <!-- Mode & Preset Size Strip -->
-      <div class="nano-strip">
-        <div class="nano-seg" role="group" aria-label="速记视图模式">
-          <button type="button" class="nano-seg-btn is-active" data-nano-mode="edit" title="纯编写 (Alt+V 轮换)">写</button>
-          <button type="button" class="nano-seg-btn" data-nano-mode="preview" title="纯预览 (Alt+V 轮换)">阅</button>
-          <button type="button" class="nano-seg-btn" data-nano-mode="split" title="源码 + 预览双栏 (Alt+V 轮换)">双</button>
+      <!-- Collapsible Mode & Preset Size Strip -->
+      <div id="nano-strip" class="nano-strip">
+        <div class="nano-seg" role="group" aria-label="Slip view mode">
+          <button type="button" class="nano-seg-btn is-active" data-nano-mode="edit" title="Write mode (Alt+V)">Write</button>
+          <button type="button" class="nano-seg-btn" data-nano-mode="preview" title="Read mode (Alt+V)">Read</button>
+          <button type="button" class="nano-seg-btn" data-nano-mode="split" title="Split mode (Alt+V)">Split</button>
         </div>
 
-        <button type="button" id="btn-nano-live" class="nano-btn is-active" title="切换 CM6 即时渲染所见即所得 (Alt+L)">即时</button>
-
-        <div class="nano-size-group" role="group" aria-label="预设窗口尺寸">
-          <button type="button" class="nano-size-btn" data-nano-size="S" title="S: 360×440 便签 (Alt+1)">S</button>
-          <button type="button" class="nano-size-btn is-active" data-nano-size="M" title="M: 460×580 速记 (Alt+2)">M</button>
-          <button type="button" class="nano-size-btn" data-nano-size="L" title="L: 740×560 双栏 (Alt+3)">L</button>
-          <button type="button" class="nano-size-btn" data-nano-size="W" title="条: 520×260 横条 (Alt+4)">条</button>
+        <div class="nano-size-group" role="group" aria-label="Preset window sizes">
+          <button type="button" class="nano-size-btn" data-nano-size="S" title="Note · 360×440 (Alt+1)">Note</button>
+          <button type="button" class="nano-size-btn is-active" data-nano-size="M" title="Card · 460×580 (Alt+2)">Card</button>
+          <button type="button" class="nano-size-btn" data-nano-size="L" title="Page · 740×560 (Alt+3)">Page</button>
+          <button type="button" class="nano-size-btn" data-nano-size="W" title="Bar · 520×260 (Alt+4)">Bar</button>
         </div>
       </div>
 
@@ -48,7 +49,7 @@
       <main id="nano-body" class="nano-body mode-edit">
         <section id="nano-editor-wrap" class="nano-pane">
           <div id="nano-cm6-host" class="cm6-host"></div>
-          <textarea id="nano-editor" spellcheck="false" placeholder="随手记录灵感、时间戳笔记、公式 $E=mc^2$、代码或待办 - [ ]（Ctrl+V 可直接贴图，Ctrl+Enter 插入时间戳）..."></textarea>
+          <textarea id="nano-editor" spellcheck="false" placeholder="Jot down notes, $E=mc^2$, code, or - [ ] tasks (Ctrl+V to paste image, Ctrl+Enter for timestamp)..."></textarea>
         </section>
         <section id="nano-preview-wrap" class="nano-pane">
           <article id="nano-preview" class="markdown-body"></article>
@@ -58,13 +59,14 @@
       <!-- Compact Footer -->
       <footer class="nano-footer">
         <div class="nano-footer-left">
-          <span id="nano-save-status">就绪</span>
+          <span id="nano-save-status">Ready</span>
           <span class="nano-dot-sep">·</span>
-          <span id="nano-stats">0 字 · 0 行</span>
+          <span id="nano-stats">0 words · 0 lines</span>
         </div>
         <div class="nano-footer-right">
-          <button id="btn-nano-timestamp" class="nano-btn" type="button" title="插入时间戳标题 (Ctrl+Enter)">+ 时间戳</button>
-          <button id="btn-nano-save" class="nano-btn nano-btn-accent" type="button" title="立即保存 (Ctrl+S)">保存</button>
+          <button type="button" id="btn-nano-live" class="nano-btn is-active" title="Toggle CM6 Live Preview (Alt+L)">Live</button>
+          <button id="btn-nano-timestamp" class="nano-btn" type="button" title="Insert timestamp heading (Ctrl+Enter)">+ Timestamp</button>
+          <button id="btn-nano-save" class="nano-btn nano-btn-accent" type="button" title="Save now (Ctrl+S)">Save</button>
         </div>
       </footer>
     </div>

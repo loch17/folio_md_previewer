@@ -1,5 +1,5 @@
 /**
- * js/nano.js — Independent always-on-top Nano Shorthand quick-note controller.
+ * js/nano.js — Independent always-on-top Folio Slip quick-note controller.
  */
 (function (global) {
   'use strict';
@@ -9,10 +9,10 @@
   const LS_THEMES = 'md_work_themes_v2';
 
   const SIZE_PRESETS = {
-    S: { width: 360, height: 440, label: '便签 360×440' },
-    M: { width: 460, height: 580, label: '速记 460×580' },
-    L: { width: 740, height: 560, label: '双栏 740×560' },
-    W: { width: 520, height: 260, label: '横条 520×260' },
+    S: { width: 360, height: 440, label: 'Note 360×440' },
+    M: { width: 460, height: 580, label: 'Card 460×580' },
+    L: { width: 740, height: 560, label: 'Page 740×560' },
+    W: { width: 520, height: 260, label: 'Bar 520×260' },
   };
 
   function getTodayNotePath() {
@@ -26,20 +26,21 @@
   function makeInitialTemplate(relPath) {
     const now = new Date();
     const dateStr = now.toISOString().slice(0, 10);
-    const title = relPath ? relPath.split('/').pop().replace(/\.[^.]+$/, '') : 'Nano Shorthand';
+    const title = relPath ? relPath.split('/').pop().replace(/\.[^.]+$/, '') : 'Folio Slip';
     return `# ${title} (${dateStr})\n\n- [ ] `;
   }
 
   const state = {
     serverMode: false,
     desktopMode: false,
-    currentPath: 'nano_notes.md',
+    currentPath: 'inbox.md',
     diskMtime: null,
     dirty: false,
     mode: 'edit', // edit | preview | split
     sizePreset: 'M',
     alwaysOnTop: true,
     livePreview: true,
+    compact: false,
     workspaceFiles: [],
   };
 
@@ -90,6 +91,7 @@
         if (SIZE_PRESETS[p.sizePreset]) state.sizePreset = p.sizePreset;
         if (typeof p.alwaysOnTop === 'boolean') state.alwaysOnTop = p.alwaysOnTop;
         if (typeof p.livePreview === 'boolean') state.livePreview = p.livePreview;
+        if (typeof p.compact === 'boolean') state.compact = p.compact;
         if (typeof p.lastFile === 'string' && p.lastFile.trim()) state.currentPath = p.lastFile.trim();
       }
     } catch (_) {
@@ -106,6 +108,7 @@
           sizePreset: state.sizePreset,
           alwaysOnTop: state.alwaysOnTop,
           livePreview: state.livePreview,
+          compact: state.compact,
           lastFile: state.currentPath,
         })
       );
@@ -121,8 +124,8 @@
     const saveBtn = $('btn-nano-save');
     if (saveBtn) saveBtn.classList.toggle('has-dirty', state.dirty);
     const status = $('nano-save-status');
-    if (status && state.dirty) status.textContent = '未保存…';
-    document.title = `${state.dirty ? '● ' : ''}${state.currentPath} — Nano Shorthand`;
+    if (status && state.dirty) status.textContent = 'Unsaved…';
+    document.title = `${state.dirty ? '● ' : ''}${state.currentPath} — Folio Slip`;
   }
 
   function updateStats(text) {
@@ -132,7 +135,7 @@
     const words = cjk + latin;
     const lines = str ? str.split('\n').length : 0;
     const statsEl = $('nano-stats');
-    if (statsEl) statsEl.textContent = `${words} 词 · ${str.length} 字 · ${lines} 行`;
+    if (statsEl) statsEl.textContent = `${words} words · ${str.length} chars · ${lines} lines`;
   }
 
   function applyMode(mode, persist = true) {
@@ -168,9 +171,22 @@
       if (state.desktopMode && global.MdApi?.setNanoSize) {
         global.MdApi.setNanoSize(spec.width, spec.height).catch(() => {});
       }
-      showNanoToast(`尺寸：${spec.label}`, 1300);
+      showNanoToast(`Size: ${spec.label}`, 1300);
     }
     savePrefs();
+  }
+
+  function applyCompact(enabled, persist = true) {
+    state.compact = Boolean(enabled);
+    const shell = $('nano-shell');
+    if (shell) shell.classList.toggle('is-compact', state.compact);
+    const btn = $('btn-nano-compact');
+    if (btn) {
+      btn.classList.toggle('is-active', state.compact);
+      btn.setAttribute('aria-pressed', state.compact ? 'true' : 'false');
+      btn.title = state.compact ? 'Expand toolbar strip (Alt+C)' : 'Compact strip (Alt+C)';
+    }
+    if (persist) savePrefs();
   }
 
   function applyLivePreview(enabled, persist = true) {
@@ -188,7 +204,7 @@
     const pinBtn = $('btn-nano-pin');
     if (pinBtn) {
       pinBtn.classList.toggle('is-active', state.alwaysOnTop);
-      pinBtn.textContent = state.alwaysOnTop ? '置顶中' : '置顶';
+      pinBtn.textContent = state.alwaysOnTop ? 'Pinned' : 'Pin';
     }
     if (applyNative && state.desktopMode && global.MdApi?.setNanoAlwaysOnTop) {
       global.MdApi.setNanoAlwaysOnTop(state.alwaysOnTop).catch(() => {});
@@ -232,7 +248,7 @@
         el.innerHTML = res.svg;
         el.classList.add('is-rendered');
       } catch (err) {
-        el.innerHTML = `<pre class="mermaid-error">Mermaid 错误：${String(err?.message || err)}</pre>`;
+        el.innerHTML = `<pre class="mermaid-error">Mermaid syntax error: ${String(err?.message || err)}</pre>`;
       }
     }
   }
@@ -253,7 +269,7 @@
       });
       renderMermaidBlocks();
     } catch (err) {
-      preview.textContent = `渲染错误: ${err?.message || String(err)}`;
+      preview.textContent = `Render error: ${err?.message || String(err)}`;
     }
   }
 
@@ -277,8 +293,8 @@
     if (!sel) return;
     const todayPath = getTodayNotePath();
     const builtins = [
-      { value: 'nano_notes.md', label: 'nano_notes.md (默认速记)' },
-      { value: todayPath, label: `今日速记 (${todayPath})` },
+      { value: todayPath, label: `Daily Slip (${todayPath})` },
+      { value: 'inbox.md', label: 'Inbox (inbox.md)' },
     ];
     const seen = new Set(builtins.map((b) => b.value));
     if (state.currentPath && !seen.has(state.currentPath)) {
@@ -296,7 +312,7 @@
 
     if (state.workspaceFiles.length > 0) {
       const group = document.createElement('optgroup');
-      group.label = '工作区文件';
+      group.label = 'Workspace Files';
       state.workspaceFiles.forEach((p) => {
         if (seen.has(p)) return;
         seen.add(p);
@@ -312,7 +328,7 @@
   }
 
   async function openNanoFile(relPath) {
-    const target = String(relPath || 'nano_notes.md').trim();
+    const target = String(relPath || 'inbox.md').trim();
     state.currentPath = target;
     savePrefs();
     rebuildFileSelect();
@@ -334,7 +350,7 @@
       editorCtrl.setValue(doc.content);
       setDirty(false);
       const status = $('nano-save-status');
-      if (status) status.textContent = '已载入';
+      if (status) status.textContent = 'Loaded';
       updateStats(doc.content);
       renderPreviewNow();
     } catch (err) {
@@ -343,11 +359,11 @@
         editorCtrl.setValue(makeInitialTemplate(target));
         setDirty(false);
         const status = $('nano-save-status');
-        if (status) status.textContent = '新速记（输入后自动创建）';
+        if (status) status.textContent = 'New slip (created on edit)';
         updateStats(editorCtrl.getValue());
         renderPreviewNow();
       } else {
-        showNanoToast(`打开失败: ${err.message}`);
+        showNanoToast(`Open failed: ${err.message}`);
       }
     }
   }
@@ -360,8 +376,8 @@
       try { localStorage.setItem(LS_NANO_OFFLINE, content); } catch (_) {}
       setDirty(false);
       const status = $('nano-save-status');
-      if (status) status.textContent = '草稿已暂存';
-      if (!quiet) showNanoToast('已暂存至浏览器本地');
+      if (status) status.textContent = 'Draft cached';
+      if (!quiet) showNanoToast('Saved draft to local browser storage');
       return;
     }
 
@@ -373,21 +389,21 @@
       const status = $('nano-save-status');
       if (status) {
         const hhmm = new Date().toTimeString().slice(0, 5);
-        status.textContent = `已保存 ${hhmm}`;
+        status.textContent = `Saved ${hhmm}`;
       }
       if (!state.workspaceFiles.includes(state.currentPath)) {
         state.workspaceFiles.push(state.currentPath);
         rebuildFileSelect();
       }
-      if (!quiet) showNanoToast(`已保存 ${state.currentPath}`);
+      if (!quiet) showNanoToast(`Saved ${state.currentPath}`);
     } catch (err) {
       if (err.status === 409) {
         const res = await global.MdApi.saveFile(state.currentPath, content, null, true);
         state.diskMtime = res.mtime;
         setDirty(false);
-        if (!quiet) showNanoToast('已覆盖保存最新修改');
+        if (!quiet) showNanoToast('Overwrote file with latest changes');
       } else {
-        showNanoToast(`保存失败: ${err.message}`);
+        showNanoToast(`Save failed: ${err.message}`);
       }
     }
   }
@@ -455,10 +471,10 @@
             dataUrl
           );
           editorCtrl.insertText(`![image](${uploaded.rel_url})\n`);
-          showNanoToast(`图片已保存至 ${uploaded.workspace_path}`);
+          showNanoToast(`Image saved to ${uploaded.workspace_path}`);
           return;
         } catch (err) {
-          showNanoToast(`图片保存失败，改用内联: ${err.message}`);
+          showNanoToast(`Image upload failed, embedded inline: ${err.message}`);
         }
       }
       editorCtrl.insertText(`![image](${dataUrl})\n`);
@@ -474,12 +490,17 @@
 
     $('btn-nano-pin')?.addEventListener('click', () => {
       applyAlwaysOnTop(!state.alwaysOnTop, true);
-      showNanoToast(state.alwaysOnTop ? '已置顶常驻前台' : '已取消窗口置顶', 1400);
+      showNanoToast(state.alwaysOnTop ? 'Pinned on top' : 'Unpinned', 1400);
+    });
+
+    $('btn-nano-compact')?.addEventListener('click', () => {
+      applyCompact(!state.compact, true);
+      showNanoToast(state.compact ? 'Compact mode enabled' : 'Expanded toolbar strip', 1400);
     });
 
     $('btn-nano-live')?.addEventListener('click', () => {
       applyLivePreview(!state.livePreview, true);
-      showNanoToast(state.livePreview ? '已开启即时渲染' : '已切回纯源码', 1400);
+      showNanoToast(state.livePreview ? 'Live WYSIWYG enabled' : 'Raw Markdown source', 1400);
     });
 
     $('btn-nano-open-main')?.addEventListener('click', async () => {
@@ -508,8 +529,8 @@
           const codeEl = copyBtn.closest('.code-block')?.querySelector('pre code');
           if (codeEl && navigator.clipboard) {
             navigator.clipboard.writeText(codeEl.textContent || '').then(() => {
-              copyBtn.textContent = '已复制 ✓';
-              setTimeout(() => { copyBtn.textContent = '复制'; }, 1400);
+              copyBtn.textContent = 'Copied ✓';
+              setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1400);
             }).catch(() => {});
           }
           return;
@@ -553,7 +574,11 @@
         else if (k === 't') {
           e.preventDefault();
           applyAlwaysOnTop(!state.alwaysOnTop, true);
-          showNanoToast(state.alwaysOnTop ? '已置顶常驻前台' : '已取消窗口置顶', 1400);
+          showNanoToast(state.alwaysOnTop ? 'Pinned on top' : 'Unpinned', 1400);
+        } else if (k === 'c') {
+          e.preventDefault();
+          applyCompact(!state.compact, true);
+          showNanoToast(state.compact ? 'Compact mode enabled' : 'Expanded toolbar strip', 1400);
         } else if (k === 'v') {
           e.preventDefault();
           const order = ['edit', 'preview', 'split'];
@@ -562,7 +587,7 @@
         } else if (k === 'l') {
           e.preventDefault();
           applyLivePreview(!state.livePreview, true);
-          showNanoToast(state.livePreview ? '已开启即时渲染' : '已切回纯源码', 1400);
+          showNanoToast(state.livePreview ? 'Live WYSIWYG enabled' : 'Raw Markdown source', 1400);
         }
       }
     });
@@ -617,9 +642,10 @@
 
     const urlParams = new URLSearchParams(window.location.search);
     const paramFile = urlParams.get('file');
-    const initialTarget = (info && info.initial_file) || paramFile || state.currentPath || 'nano_notes.md';
+    const initialTarget = (info && info.initial_file) || paramFile || state.currentPath || 'inbox.md';
 
     applyMode(state.mode, false);
+    applyCompact(state.compact, false);
     applyLivePreview(state.livePreview, false);
     applySizePreset(state.sizePreset, state.desktopMode);
     applyAlwaysOnTop(state.alwaysOnTop, state.desktopMode);
@@ -641,6 +667,7 @@
   global.MdNano = {
     getState: () => state,
     applyMode,
+    applyCompact,
     applySizePreset,
     applyAlwaysOnTop,
     openNanoFile,

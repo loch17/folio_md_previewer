@@ -346,7 +346,7 @@
             mermaidBlocks.push(token.text);
             return (
               `<div class="mermaid-block"${lineAttr} data-mermaid-idx="${mIdx}">` +
-              `<div class="mermaid-loading">渲染 Mermaid 图表中…</div></div>\n`
+              `<div class="mermaid-loading">Rendering Mermaid diagram…</div></div>\n`
             );
           }
           const highlighted = highlightCode(token.text, lang);
@@ -355,7 +355,7 @@
             `<div class="code-block"${lineAttr}>` +
             `<div class="code-block-header">` +
             `<span class="code-lang">${escapeHtml(langLabel)}</span>` +
-            `<button type="button" class="btn-copy-code" title="复制代码">复制</button>` +
+            `<button type="button" class="btn-copy-code" title="Copy code">Copy</button>` +
             `</div>` +
             `<pre><code class="hljs language-${escapeHtml(lang || 'plaintext')}">${highlighted}</code></pre>` +
             `</div>\n`

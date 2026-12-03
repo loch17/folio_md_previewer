@@ -1,8 +1,12 @@
 [package]
-name = "markdown-work"
-version = "2.0.0"
-description = "Markdown Work — Typora-grade standalone Markdown desktop workbench"
+name = "folio"
+version = "2.1.0"
+description = "Folio — Local Markdown Atelier & Slip Shorthand"
 edition = "2021"
+
+[[bin]]
+name = "Folio"
+path = "src/main.rs"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
