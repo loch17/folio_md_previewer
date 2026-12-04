@@ -10,9 +10,11 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use workspace::{
-    build_tree, create_entry, delete_entry, display_path, read_file, read_raw_asset, rename_entry, save_file,
-    search_workspace_files, stat_file, to_posix_rel, upload_asset, ApiError, AssetUploadResponse, CreateResponse,
-    DeleteResponse, FileReadResponse, FileStatResponse, RenameResponse, SaveResponse, SearchHit, TreeNode,
+    build_tree, create_entry, delete_entry, display_path, git_fetch, git_pull, git_push, git_set_remote,
+    git_status, read_file, read_raw_asset, rename_entry, save_file, search_workspace_files, stat_file,
+    to_posix_rel, upload_asset, ApiError, AssetUploadResponse, CreateResponse, DeleteResponse,
+    FileReadResponse, FileStatResponse, GitActionResponse, GitStatusResponse, RenameResponse, SaveResponse,
+    SearchHit, TreeNode,
 };
 
 struct AppState {
@@ -724,6 +726,57 @@ fn api_search_workspace(
 }
 
 #[tauri::command]
+async fn api_git_status(state: State<'_, AppState>) -> Result<GitStatusResponse, String> {
+    let root = state.root.lock().map_err(|e| ApiError::internal(e.to_string()).to_json_string())?.clone();
+    tauri::async_runtime::spawn_blocking(move || git_status(&root).map_err(Into::into))
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()).to_json_string())?
+}
+
+#[tauri::command]
+async fn api_git_fetch(state: State<'_, AppState>) -> Result<GitActionResponse, String> {
+    let root = state.root.lock().map_err(|e| ApiError::internal(e.to_string()).to_json_string())?.clone();
+    tauri::async_runtime::spawn_blocking(move || git_fetch(&root).map_err(Into::into))
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()).to_json_string())?
+}
+
+#[tauri::command]
+async fn api_git_pull(state: State<'_, AppState>) -> Result<GitActionResponse, String> {
+    let root = state.root.lock().map_err(|e| ApiError::internal(e.to_string()).to_json_string())?.clone();
+    tauri::async_runtime::spawn_blocking(move || git_pull(&root).map_err(Into::into))
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()).to_json_string())?
+}
+
+#[tauri::command]
+async fn api_git_push(
+    state: State<'_, AppState>,
+    message: Option<String>,
+    auto_commit: Option<bool>,
+) -> Result<GitActionResponse, String> {
+    let root = state.root.lock().map_err(|e| ApiError::internal(e.to_string()).to_json_string())?.clone();
+    let msg = message.unwrap_or_default();
+    let commit = auto_commit.unwrap_or(true);
+    tauri::async_runtime::spawn_blocking(move || git_push(&root, &msg, commit).map_err(Into::into))
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()).to_json_string())?
+}
+
+#[tauri::command]
+async fn api_git_set_remote(
+    state: State<'_, AppState>,
+    url: String,
+    init_if_needed: Option<bool>,
+) -> Result<GitActionResponse, String> {
+    let root = state.root.lock().map_err(|e| ApiError::internal(e.to_string()).to_json_string())?.clone();
+    let init = init_if_needed.unwrap_or(true);
+    tauri::async_runtime::spawn_blocking(move || git_set_remote(&root, &url, init).map_err(Into::into))
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()).to_json_string())?
+}
+
+#[tauri::command]
 async fn api_hibernate(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     state.allow_exit.store(false, Ordering::SeqCst);
     close_all_windows_to_hibernate(&app);
@@ -1060,6 +1113,11 @@ fn main() {
             api_delete_entry,
             api_upload_asset,
             api_search_workspace,
+            api_git_status,
+            api_git_fetch,
+            api_git_pull,
+            api_git_push,
+            api_git_set_remote,
             api_hibernate,
             api_set_hibernate_on_close,
             api_open_external,

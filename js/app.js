@@ -138,6 +138,25 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
     collapsedDirs: new Set(),
     activeHeadings: [],
     layout: { sidebarWidth: 255, splitRatio: 0.5 },
+    git: {
+      available: false,
+      isRepo: false,
+      repoRoot: '',
+      branch: '',
+      upstream: null,
+      remoteName: null,
+      remoteUrl: null,
+      ahead: 0,
+      behind: 0,
+      clean: true,
+      changedCount: 0,
+      hasConflicts: false,
+      changes: [],
+      lastCommit: null,
+      busy: false,
+      lastOutput: '',
+      lastFocusRefreshAt: 0,
+    },
   };
 
   let editorCtrl = null;
@@ -235,8 +254,8 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
     $('pill-live')?.classList.toggle('is-active', s.livePreview);
     $('pill-sync')?.classList.toggle('is-active', state.syncScroll);
     $('pill-autosave')?.classList.toggle('is-active', state.autosave);
-    $('pill-typewriter')?.classList.toggle('is-active', s.typewriter);
-    $('pill-zen')?.classList.toggle('is-active', state.focusMode);
+    $('btn-typewriter')?.classList.toggle('is-active', s.typewriter);
+    $('btn-typewriter')?.setAttribute('aria-pressed', s.typewriter ? 'true' : 'false');
     $('btn-zen')?.classList.toggle('is-active', state.focusMode);
     $('btn-zen')?.setAttribute('aria-pressed', state.focusMode ? 'true' : 'false');
   }
@@ -725,6 +744,7 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
       setDirty(false);
       hideDiskChangeBanner();
       showToast(`Saved ${state.currentPath}`, 'success');
+      refreshGitStatus();
     } catch (err) {
       if (err.status === 409) {
         showDiskChangeBanner('File modified on disk externally. Choose Overwrite or Reload.');
@@ -931,6 +951,7 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
       state.diskMtime = null;
       await refreshTree();
       showToast(`Workspace switched to ${res.root}`, 'success');
+      refreshGitStatus();
     } catch (err) {
       showToast(`Switch failed: ${err.message}`, 'error');
     }
@@ -1249,6 +1270,26 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
         group: 'View',
         description: 'Open floating Folio Slip quick-note window',
         run: () => global.MdApi.openNanoWindow(null),
+      },
+      {
+        name: 'git',
+        aliases: ['gh', 'github', 'sync-git'],
+        argsHint: '[status|pull|push|fetch]',
+        group: 'Workspace',
+        description: 'Git & GitHub sync (open panel, pull, push, or fetch)',
+        argOptions: [
+          { id: 'status', label: 'Open Git & GitHub sync panel' },
+          { id: 'pull', label: 'Pull latest changes from GitHub' },
+          { id: 'push', label: 'Commit & push workspace to GitHub' },
+          { id: 'fetch', label: 'Fetch remote status' },
+        ],
+        run(arg) {
+          const sub = String(arg || '').trim().toLowerCase();
+          if (sub === 'pull') runGitPull();
+          else if (sub === 'push') runGitPush('');
+          else if (sub === 'fetch') runGitFetch();
+          else openGitModal();
+        },
       },
       {
         name: 'hibernate',
@@ -1624,6 +1665,9 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
     if (mode === 'split') {
       scheduleAnchorRebuild();
     }
+    if (mode !== 'preview' && editorCtrl?.isTypewriter?.()) {
+      editorCtrl.keepCaretCentered?.();
+    }
   }
 
   function setSidebarTab(tab) {
@@ -1689,6 +1733,354 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
     const next = typeof forceVal === 'boolean' ? forceVal : !state.settings.typewriter;
     updateSetting('typewriter', next);
     showToast(next ? 'Typewriter scrolling enabled' : 'Typewriter scrolling disabled', 'info', 1600);
+  }
+
+  // --- Git & GitHub Sync ---
+  function formatRemoteDisplay(url) {
+    if (!url) return 'Not configured';
+    const sshMatch = url.match(/^git@github\.com:([^/]+)\/(.+?)(?:\.git)?$/i);
+    if (sshMatch) return `GitHub: ${sshMatch[1]}/${sshMatch[2]}`;
+    const httpsMatch = url.match(/^https?:\/\/github\.com\/([^/]+)\/(.+?)(?:\.git)?$/i);
+    if (httpsMatch) return `GitHub: ${httpsMatch[1]}/${httpsMatch[2]}`;
+    return url;
+  }
+
+  function applyGitStatus(data) {
+    const g = state.git;
+    if (!data) return;
+    g.available = Boolean(data.git_available);
+    g.isRepo = Boolean(data.is_repo);
+    g.repoRoot = data.repo_root || '';
+    g.branch = data.branch || '';
+    g.upstream = data.upstream || null;
+    g.remoteName = data.remote_name || null;
+    g.remoteUrl = data.remote_url || null;
+    g.ahead = Number(data.ahead || 0);
+    g.behind = Number(data.behind || 0);
+    g.clean = data.clean !== false;
+    g.changedCount = Number(data.changed_count || 0);
+    g.hasConflicts = Boolean(data.has_conflicts);
+    g.changes = Array.isArray(data.changes) ? data.changes : [];
+    g.lastCommit = data.last_commit || null;
+    renderGitUi();
+  }
+
+  function renderGitUi() {
+    const g = state.git;
+    const enabled = state.serverMode;
+    const sepEl = $('git-toolbar-sep');
+    const pullBtn = $('btn-git-pull');
+    const pushBtn = $('btn-git-push');
+    const statusPill = $('status-git');
+
+    if (sepEl) sepEl.hidden = !enabled;
+    if (pullBtn) pullBtn.hidden = !enabled;
+    if (pushBtn) pushBtn.hidden = !enabled;
+    if (statusPill) statusPill.hidden = !enabled;
+
+    if (!enabled) return;
+
+    const ready = g.isRepo && Boolean(g.remoteUrl);
+    if (pullBtn) {
+      pullBtn.classList.toggle('is-syncing', g.busy);
+      pullBtn.classList.toggle('has-pending', ready && g.behind > 0);
+      pullBtn.title = !ready
+        ? 'Git Pull — Click to connect GitHub repository (/git)'
+        : g.behind > 0
+          ? `Git Pull (${g.behind} behind ${g.upstream || g.remoteName}) (/git pull)`
+          : `Git Pull from ${g.upstream || g.remoteName} (/git pull)`;
+    }
+    if (pushBtn) {
+      pushBtn.classList.toggle('is-syncing', g.busy);
+      pushBtn.classList.toggle('has-pending', ready && (g.changedCount > 0 || g.ahead > 0));
+      if (!ready) {
+        pushBtn.title = 'Git Push — Click to connect GitHub repository (/git)';
+      } else {
+        const notes = [];
+        if (g.changedCount > 0) notes.push(`${g.changedCount} changed`);
+        if (g.ahead > 0) notes.push(`${g.ahead} ahead`);
+        const suffix = notes.length ? ` (${notes.join(', ')})` : '';
+        pushBtn.title = `Git Commit & Push to ${formatRemoteDisplay(g.remoteUrl)}${suffix} (/git push)`;
+      }
+    }
+    if (statusPill) {
+      let label = 'Git: uninit';
+      if (!g.available) label = 'Git: missing';
+      else if (g.isRepo) {
+        const parts = [g.branch || 'HEAD'];
+        if (!g.remoteUrl) parts.push('no remote');
+        if (g.changedCount > 0) parts.push(`${g.changedCount}M`);
+        if (g.ahead > 0) parts.push(`↑${g.ahead}`);
+        if (g.behind > 0) parts.push(`↓${g.behind}`);
+        label = parts.join(' · ');
+      }
+      statusPill.textContent = label;
+      statusPill.classList.toggle('is-dirty', g.isRepo && (g.changedCount > 0 || g.ahead > 0 || g.behind > 0));
+      statusPill.classList.toggle('is-unlinked', !ready);
+      statusPill.title = ready
+        ? `${formatRemoteDisplay(g.remoteUrl)} — Click to open Git Sync panel (/git)`
+        : 'Click to initialize Git or connect GitHub remote (/git)';
+    }
+
+    const modal = $('git-modal');
+    if (modal && !modal.hidden) {
+      renderGitModalBody();
+    }
+  }
+
+  function renderGitModalBody() {
+    const g = state.git;
+    const branchBadge = $('git-branch-badge');
+    if (branchBadge) {
+      branchBadge.hidden = !g.isRepo;
+      branchBadge.textContent = g.branch || 'HEAD';
+    }
+    const repoLabel = $('git-repo-label');
+    if (repoLabel) {
+      if (!g.available) repoLabel.textContent = 'git CLI not found in PATH';
+      else if (!g.isRepo) repoLabel.textContent = 'Not a Git repository yet';
+      else repoLabel.textContent = g.repoRoot || state.workspaceRoot;
+    }
+    const remoteLabel = $('git-remote-label');
+    if (remoteLabel) {
+      remoteLabel.textContent = g.remoteUrl ? formatRemoteDisplay(g.remoteUrl) : 'Not configured';
+      remoteLabel.title = g.remoteUrl || '';
+    }
+    const syncRow = $('git-sync-state-row');
+    const syncLabel = $('git-sync-state-label');
+    if (syncRow && syncLabel) {
+      if (g.isRepo && g.remoteUrl) {
+        syncRow.hidden = false;
+        const syncParts = [];
+        if (g.hasConflicts) syncParts.push('Conflicts detected');
+        else if (g.clean) syncParts.push('Clean working tree');
+        else syncParts.push(`${g.changedCount} changed file(s)`);
+        if (g.ahead > 0) syncParts.push(`↑${g.ahead} ahead`);
+        if (g.behind > 0) syncParts.push(`↓${g.behind} behind`);
+        if (g.ahead === 0 && g.behind === 0 && g.upstream) syncParts.push('Up to date with upstream');
+        syncLabel.textContent = syncParts.join(' · ');
+      } else {
+        syncRow.hidden = true;
+      }
+    }
+    const commitRow = $('git-last-commit-row');
+    const commitLabel = $('git-last-commit-label');
+    if (commitRow && commitLabel) {
+      if (g.isRepo && g.lastCommit) {
+        commitRow.hidden = false;
+        commitLabel.textContent = `${g.lastCommit.hash} · ${g.lastCommit.message}`;
+        commitLabel.title = `${g.lastCommit.hash} (${g.lastCommit.time})\n${g.lastCommit.message}`;
+      } else {
+        commitRow.hidden = true;
+      }
+    }
+
+    const remoteInput = $('git-remote-input');
+    if (remoteInput && document.activeElement !== remoteInput) {
+      remoteInput.value = g.remoteUrl || '';
+    }
+    const setRemoteBtn = $('btn-git-set-remote');
+    if (setRemoteBtn) {
+      setRemoteBtn.textContent = g.isRepo ? (g.remoteUrl ? 'Update' : 'Connect') : 'Init & Connect';
+      setRemoteBtn.disabled = g.busy || !g.available;
+    }
+
+    const syncControls = $('git-sync-controls');
+    const canSync = g.isRepo && Boolean(g.remoteUrl);
+    if (syncControls) syncControls.hidden = !canSync;
+    ['btn-git-modal-fetch', 'btn-git-modal-pull', 'btn-git-modal-push', 'btn-git-refresh'].forEach((id) => {
+      const btn = $(id);
+      if (btn) btn.disabled = g.busy;
+    });
+    const modalPushBtn = $('btn-git-modal-push');
+    if (modalPushBtn) {
+      modalPushBtn.textContent = g.changedCount > 0 ? 'Commit & Push' : 'Push';
+    }
+
+    const countEl = $('git-changes-count');
+    if (countEl) countEl.textContent = String(g.changedCount);
+    const listEl = $('git-changes-list');
+    if (listEl) {
+      listEl.innerHTML = '';
+      if (!g.isRepo) {
+        listEl.innerHTML = '<li class="git-changes-empty">Connect a GitHub remote above to initialize Git in this workspace.</li>';
+      } else if (g.changes.length === 0) {
+        listEl.innerHTML = '<li class="git-changes-empty">Working tree is clean.</li>';
+      } else {
+        g.changes.forEach((item) => {
+          const li = document.createElement('li');
+          const isText = /\.(md|markdown|mdx|txt)$/i.test(item.path);
+          li.className = `git-change-item ${isText ? 'is-clickable' : ''}`;
+          li.innerHTML =
+            `<span class="git-change-code">${escapeText(item.code)}</span>` +
+            `<span class="git-change-path" title="${escapeText(item.path)}">${escapeText(item.path)}</span>`;
+          if (isText) {
+            li.addEventListener('click', () => {
+              closeGitModal();
+              openWorkspaceFile(item.path);
+            });
+          }
+          listEl.appendChild(li);
+        });
+      }
+    }
+
+    const logEl = $('git-output-log');
+    if (logEl) {
+      if (g.lastOutput) {
+        logEl.hidden = false;
+        logEl.textContent = g.lastOutput;
+      } else {
+        logEl.hidden = true;
+      }
+    }
+  }
+
+  async function refreshGitStatus(silent = true) {
+    if (!state.serverMode || !global.MdApi?.gitStatus) return;
+    try {
+      const res = await global.MdApi.gitStatus();
+      applyGitStatus(res);
+    } catch (err) {
+      if (!silent) showToast(`Git status failed: ${err.message}`, 'error');
+    }
+  }
+
+  function openGitModal() {
+    if (!state.serverMode) {
+      showToast('Git integration requires Desktop mode or server.py', 'info');
+      return;
+    }
+    const modal = $('git-modal');
+    if (!modal) return;
+    modal.hidden = false;
+    renderGitModalBody();
+    refreshGitStatus(false);
+  }
+
+  function closeGitModal() {
+    const modal = $('git-modal');
+    if (modal) modal.hidden = true;
+  }
+
+  async function runGitFetch() {
+    if (!state.serverMode || state.git.busy) return;
+    if (!state.git.isRepo || !state.git.remoteUrl) {
+      openGitModal();
+      showToast('Connect a GitHub remote first', 'info');
+      return;
+    }
+    state.git.busy = true;
+    renderGitUi();
+    try {
+      const res = await global.MdApi.gitFetch();
+      state.git.lastOutput = res.output || res.summary || 'Fetched remote.';
+      applyGitStatus(res.status);
+      showToast(res.summary || 'Fetched remote updates', 'success');
+    } catch (err) {
+      state.git.lastOutput = err.message;
+      showToast(`Fetch failed: ${err.message}`, 'error', 4200);
+    } finally {
+      state.git.busy = false;
+      renderGitUi();
+    }
+  }
+
+  async function runGitPull() {
+    if (!state.serverMode || state.git.busy) return;
+    if (!state.git.isRepo || !state.git.remoteUrl) {
+      openGitModal();
+      showToast('Connect a GitHub remote first', 'info');
+      return;
+    }
+    if (state.dirty && state.currentPath) {
+      await saveCurrentFile(false);
+      if (state.dirty) {
+        showToast('Resolve unsaved editor changes before pulling', 'error');
+        return;
+      }
+    }
+    state.git.busy = true;
+    renderGitUi();
+    try {
+      const res = await global.MdApi.gitPull();
+      state.git.lastOutput = res.output || res.summary || '';
+      applyGitStatus(res.status);
+      await refreshTree();
+      if (state.currentPath) {
+        try {
+          const st = await global.MdApi.statFile(state.currentPath);
+          if (st?.exists && st.is_file && state.diskMtime && Math.abs(st.mtime - state.diskMtime) > 0.01) {
+            await openWorkspaceFile(state.currentPath, true);
+          }
+        } catch (_) {}
+      }
+      showToast(res.summary || 'Pulled latest changes from remote', 'success');
+    } catch (err) {
+      state.git.lastOutput = err.message;
+      showToast(`Pull failed: ${err.message}`, 'error', 4800);
+      refreshGitStatus(true);
+    } finally {
+      state.git.busy = false;
+      renderGitUi();
+    }
+  }
+
+  async function runGitPush(customMessage = '') {
+    if (!state.serverMode || state.git.busy) return;
+    if (!state.git.isRepo || !state.git.remoteUrl) {
+      openGitModal();
+      showToast('Connect a GitHub remote first', 'info');
+      return;
+    }
+    if (state.dirty) {
+      if (state.currentPath) {
+        await saveCurrentFile(false);
+        if (state.dirty) {
+          showToast('Resolve unsaved editor changes before pushing', 'error');
+          return;
+        }
+      } else {
+        showToast('Save your untitled draft to a workspace file before pushing', 'info');
+        return;
+      }
+    }
+    state.git.busy = true;
+    renderGitUi();
+    try {
+      const res = await global.MdApi.gitPush(customMessage, true);
+      state.git.lastOutput = res.output || res.summary || '';
+      const commitInput = $('git-commit-input');
+      if (commitInput && res.committed) commitInput.value = '';
+      applyGitStatus(res.status);
+      showToast(res.summary || 'Pushed to GitHub', 'success');
+    } catch (err) {
+      state.git.lastOutput = err.message;
+      showToast(`Push failed: ${err.message}`, 'error', 4800);
+      refreshGitStatus(true);
+    } finally {
+      state.git.busy = false;
+      renderGitUi();
+    }
+  }
+
+  async function runGitSetRemote() {
+    if (!state.serverMode || state.git.busy) return;
+    const rawUrl = $('git-remote-input')?.value || '';
+    state.git.busy = true;
+    renderGitUi();
+    try {
+      const res = await global.MdApi.gitSetRemote(rawUrl, true);
+      state.git.lastOutput = res.output || res.summary || '';
+      applyGitStatus(res.status);
+      showToast(res.summary || 'Git remote updated', 'success');
+    } catch (err) {
+      state.git.lastOutput = err.message;
+      showToast(`Remote config failed: ${err.message}`, 'error', 4500);
+    } finally {
+      state.git.busy = false;
+      renderGitUi();
+    }
   }
 
   // --- Exports ---
@@ -1943,12 +2335,36 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
     $('btn-command-palette')?.addEventListener('click', () => openCommandPalette('/'));
     $('btn-nano')?.addEventListener('click', () => global.MdApi?.openNanoWindow(null));
     $('btn-zen')?.addEventListener('click', () => toggleFocusMode());
+    $('btn-typewriter')?.addEventListener('click', () => toggleTypewriter());
+    $('btn-git-pull')?.addEventListener('click', () => runGitPull());
+    $('btn-git-push')?.addEventListener('click', () => runGitPush(''));
+    $('status-git')?.addEventListener('click', () => openGitModal());
+    $('btn-close-git')?.addEventListener('click', closeGitModal);
+    $('btn-git-refresh')?.addEventListener('click', () => refreshGitStatus(false));
+    $('btn-git-set-remote')?.addEventListener('click', runGitSetRemote);
+    $('btn-git-modal-fetch')?.addEventListener('click', runGitFetch);
+    $('btn-git-modal-pull')?.addEventListener('click', runGitPull);
+    $('btn-git-modal-push')?.addEventListener('click', () => runGitPush($('git-commit-input')?.value || ''));
+    $('git-modal')?.addEventListener('click', (e) => {
+      if (e.target === $('git-modal')) closeGitModal();
+    });
+    $('git-commit-input')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        runGitPush($('git-commit-input')?.value || '');
+      }
+    });
+    window.addEventListener('focus', () => {
+      const now = Date.now();
+      if (state.serverMode && now - state.git.lastFocusRefreshAt > 5000) {
+        state.git.lastFocusRefreshAt = now;
+        refreshGitStatus(true);
+      }
+    });
 
     $('pill-live')?.addEventListener('click', () => toggleLivePreview());
     $('pill-sync')?.addEventListener('click', () => toggleSyncScroll());
     $('pill-autosave')?.addEventListener('click', () => toggleAutosave());
-    $('pill-typewriter')?.addEventListener('click', () => toggleTypewriter());
-    $('pill-zen')?.addEventListener('click', () => toggleFocusMode());
 
     $('file-input')?.addEventListener('change', (e) => {
       const f = e.target.files?.[0];
@@ -2157,7 +2573,7 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
         const active = document.activeElement;
         const tag = active ? active.tagName : '';
         const isEditable = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || active?.isContentEditable;
-        const anyModalOpen = !$('command-palette')?.hidden || !$('settings-modal')?.hidden;
+        const anyModalOpen = !$('command-palette')?.hidden || !$('settings-modal')?.hidden || !$('git-modal')?.hidden;
         if (!isEditable && !anyModalOpen) {
           e.preventDefault();
           e.stopPropagation();
@@ -2166,6 +2582,7 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
       } else if (e.key === 'Escape') {
         closeCommandPalette();
         closeSettings();
+        closeGitModal();
         if ($('image-lightbox')) $('image-lightbox').hidden = true;
       }
     });
@@ -2259,7 +2676,9 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
         updatePreviewNow();
       }
       startStatPolling();
+      refreshGitStatus(true);
     } else {
+      renderGitUi();
       renderFileTree();
       let offlineDraft = '';
       try { offlineDraft = localStorage.getItem(LS_KEYS.draft) || ''; } catch (_) {}

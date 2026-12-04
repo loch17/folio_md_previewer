@@ -14,6 +14,8 @@ import os
 from pathlib import Path
 import posixpath
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -214,6 +216,319 @@ def search_workspace_files(root: Path, query: str, limit: int = 50) -> list[dict
     return results
 
 
+class GitCommandError(RuntimeError):
+    """Raised when a Git subprocess fails with a user-actionable error."""
+
+
+def _git_subprocess_env(cwd: Path) -> dict[str, str]:
+    """Build subprocess environment for git, fixing Windows OpenSSH lookup when HOME is customized."""
+    env = os.environ.copy()
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    if os.name == "nt" and not env.get("GIT_SSH_COMMAND"):
+        sys_root = Path(env.get("SystemRoot") or r"C:\Windows")
+        win_ssh = sys_root / "System32" / "OpenSSH" / "ssh.exe"
+        user_prof = env.get("USERPROFILE", "")
+        home_dir = env.get("HOME", "")
+        user_ssh_ok = bool(user_prof) and (Path(user_prof) / ".ssh").is_dir()
+        home_ssh_ok = bool(home_dir) and (Path(home_dir) / ".ssh").is_dir()
+        if win_ssh.is_file() and user_ssh_ok and not home_ssh_ok:
+            cfg = subprocess.run(
+                ["git", "config", "--get", "core.sshCommand"],
+                cwd=str(cwd),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=env,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            if cfg.returncode != 0 or not cfg.stdout.strip():
+                env["GIT_SSH_COMMAND"] = win_ssh.as_posix()
+    return env
+
+
+def _run_git(cwd: Path, args: list[str], timeout: int = 15, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    """Execute git safely without shell interpolation."""
+    cmd_env = env if env is not None else _git_subprocess_env(cwd)
+    try:
+        return subprocess.run(
+            ["git", "-c", "core.quotepath=false", *args],
+            cwd=str(cwd),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            env=cmd_env,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise GitCommandError(f"Git operation timed out after {timeout}s") from exc
+
+
+def validate_remote_url(raw_url: str) -> str:
+    """Validate Git remote URL (HTTPS, SSH, git@, or file://)."""
+    url = (raw_url or "").strip()
+    if not url or len(url) > 512:
+        raise ValueError("Remote URL must be between 1 and 512 characters")
+    if url.startswith("-") or any(ch.isspace() or ord(ch) < 32 for ch in url):
+        raise ValueError("Remote URL contains invalid characters")
+    if not re.match(r"^(https?://|ssh://|file://|git@[A-Za-z0-9._-]+:)", url):
+        raise ValueError("Unsupported remote URL format (expected https://, ssh://, git@..., or file://)")
+    return url
+
+
+def _format_git_output(proc: subprocess.CompletedProcess[str]) -> str:
+    parts = [p.strip() for p in (proc.stdout, proc.stderr) if p and p.strip()]
+    return "\n".join(parts)
+
+
+def get_git_status(root: Path) -> dict[str, Any]:
+    """Inspect Git repository status, branch, upstream ahead/behind, and dirty files."""
+    if shutil.which("git") is None:
+        return {"git_available": False, "is_repo": False, "changes": []}
+
+    env = _git_subprocess_env(root)
+    top = _run_git(root, ["rev-parse", "--show-toplevel"], timeout=10, env=env)
+    if top.returncode != 0 or not top.stdout.strip():
+        return {"git_available": True, "is_repo": False, "changes": []}
+
+    repo_root = Path(top.stdout.strip()).resolve()
+    st = _run_git(repo_root, ["status", "--porcelain=v2", "--branch"], timeout=10, env=env)
+    if st.returncode != 0:
+        raise GitCommandError(_format_git_output(st) or "Failed to read git status")
+
+    branch = ""
+    upstream = None
+    ahead = 0
+    behind = 0
+    staged_count = 0
+    unstaged_count = 0
+    untracked_count = 0
+    has_conflicts = False
+    changes: list[dict[str, Any]] = []
+
+    for line in st.stdout.splitlines():
+        if line.startswith("# branch.head "):
+            head = line[len("# branch.head "):].strip()
+            branch = "HEAD (detached)" if head == "(detached)" else head
+        elif line.startswith("# branch.upstream "):
+            upstream = line[len("# branch.upstream "):].strip() or None
+        elif line.startswith("# branch.ab "):
+            ab = line[len("# branch.ab "):].strip().split()
+            for token in ab:
+                if token.startswith("+"):
+                    ahead = max(0, int(token[1:] or "0"))
+                elif token.startswith("-"):
+                    behind = max(0, int(token[1:] or "0"))
+        elif line.startswith("? "):
+            untracked_count += 1
+            changes.append({"code": "??", "path": line[2:], "staged": False})
+        elif line.startswith("1 ") or line.startswith("2 "):
+            parts = line.split(" ", 8)
+            xy = parts[1] if len(parts) > 1 else ".."
+            raw_path = parts[8] if len(parts) > 8 else ""
+            if line.startswith("2 ") and "\t" in raw_path:
+                raw_path = raw_path.split("\t", 1)[0]
+            x_code = xy[0] if len(xy) >= 1 else "."
+            y_code = xy[1] if len(xy) >= 2 else "."
+            if x_code != ".":
+                staged_count += 1
+            if y_code != ".":
+                unstaged_count += 1
+            code = x_code if x_code != "." else y_code
+            changes.append({"code": code, "path": raw_path, "staged": x_code != "."})
+        elif line.startswith("u "):
+            has_conflicts = True
+            parts = line.split(" ", 10)
+            raw_path = parts[10] if len(parts) > 10 else ""
+            changes.append({"code": "U", "path": raw_path, "staged": False})
+
+    remote_name = None
+    remote_url = None
+    if upstream and "/" in upstream:
+        remote_name = upstream.split("/", 1)[0]
+    else:
+        rem = _run_git(repo_root, ["remote"], timeout=10, env=env)
+        if rem.returncode == 0:
+            remotes = [r.strip() for r in rem.stdout.splitlines() if r.strip()]
+            if "origin" in remotes:
+                remote_name = "origin"
+            elif remotes:
+                remote_name = remotes[0]
+    if remote_name:
+        rurl = _run_git(repo_root, ["remote", "get-url", remote_name], timeout=10, env=env)
+        if rurl.returncode == 0 and rurl.stdout.strip():
+            remote_url = rurl.stdout.strip()
+
+    last_commit = None
+    log_proc = _run_git(repo_root, ["log", "-n", "1", "--format=%h%x1f%s%x1f%ci"], timeout=10, env=env)
+    if log_proc.returncode == 0 and log_proc.stdout.strip():
+        fields = log_proc.stdout.strip().split("\x1f")
+        if len(fields) >= 3:
+            last_commit = {"hash": fields[0], "message": fields[1], "time": fields[2]}
+
+    return {
+        "git_available": True,
+        "is_repo": True,
+        "repo_root": str(repo_root),
+        "branch": branch or "HEAD",
+        "upstream": upstream,
+        "remote_name": remote_name,
+        "remote_url": remote_url,
+        "ahead": ahead,
+        "behind": behind,
+        "clean": len(changes) == 0,
+        "changed_count": len(changes),
+        "staged_count": staged_count,
+        "unstaged_count": unstaged_count,
+        "untracked_count": untracked_count,
+        "has_conflicts": has_conflicts,
+        "changes": changes,
+        "last_commit": last_commit,
+    }
+
+
+def git_fetch_workspace(root: Path) -> dict[str, Any]:
+    """Fetch updates from remote without modifying working tree."""
+    status = get_git_status(root)
+    if not status.get("is_repo"):
+        raise ValueError("Current workspace is not a Git repository")
+    remote_name = status.get("remote_name")
+    if not remote_name or not status.get("remote_url"):
+        raise ValueError("No Git remote configured")
+    repo_root = Path(status["repo_root"])
+    proc = _run_git(repo_root, ["fetch", "--prune", remote_name], timeout=60)
+    if proc.returncode != 0:
+        raise GitCommandError(_format_git_output(proc) or "git fetch failed")
+    return {
+        "ok": True,
+        "action": "fetch",
+        "output": _format_git_output(proc),
+        "status": get_git_status(root),
+    }
+
+
+def git_pull_workspace(root: Path) -> dict[str, Any]:
+    """Pull remote changes with rebase + autostash."""
+    status = get_git_status(root)
+    if not status.get("is_repo"):
+        raise ValueError("Current workspace is not a Git repository")
+    if status.get("has_conflicts"):
+        raise GitCommandError("Unresolved merge conflicts exist; resolve them before pulling")
+    remote_name = status.get("remote_name")
+    if not remote_name or not status.get("remote_url"):
+        raise ValueError("No Git remote configured")
+    repo_root = Path(status["repo_root"])
+    args = ["pull", "--rebase", "--autostash"]
+    if not status.get("upstream"):
+        branch = status.get("branch", "")
+        if not branch or branch.startswith("HEAD"):
+            raise ValueError("Cannot pull in detached HEAD state without upstream")
+        args.extend([remote_name, branch])
+    proc = _run_git(repo_root, args, timeout=60)
+    if proc.returncode != 0:
+        raise GitCommandError(_format_git_output(proc) or "git pull failed")
+    out = _format_git_output(proc)
+    summary = "Already up to date." if "up to date" in out.lower() else "Pulled latest changes from remote."
+    return {
+        "ok": True,
+        "action": "pull",
+        "summary": summary,
+        "output": out,
+        "status": get_git_status(root),
+    }
+
+
+def git_push_workspace(root: Path, message: str = "", auto_commit: bool = True) -> dict[str, Any]:
+    """Optionally stage + commit local changes, then push to remote."""
+    status = get_git_status(root)
+    if not status.get("is_repo"):
+        raise ValueError("Current workspace is not a Git repository")
+    if status.get("has_conflicts"):
+        raise GitCommandError("Unresolved merge conflicts exist; resolve them before pushing")
+    remote_name = status.get("remote_name")
+    if not remote_name or not status.get("remote_url"):
+        raise ValueError("No Git remote configured")
+    repo_root = Path(status["repo_root"])
+    env = _git_subprocess_env(repo_root)
+
+    committed = False
+    commit_message = None
+    if status.get("changed_count", 0) > 0:
+        if not auto_commit:
+            raise ValueError("Uncommitted changes present; enable commit or commit manually first")
+        uname = _run_git(repo_root, ["config", "--get", "user.name"], timeout=10, env=env)
+        uemail = _run_git(repo_root, ["config", "--get", "user.email"], timeout=10, env=env)
+        if uname.returncode != 0 or not uname.stdout.strip() or uemail.returncode != 0 or not uemail.stdout.strip():
+            raise ValueError("Git user.name and user.email must be configured before committing")
+        add_proc = _run_git(repo_root, ["add", "-A"], timeout=20, env=env)
+        if add_proc.returncode != 0:
+            raise GitCommandError(_format_git_output(add_proc) or "git add failed")
+        diff_chk = _run_git(repo_root, ["diff", "--cached", "--quiet"], timeout=10, env=env)
+        if diff_chk.returncode != 0:
+            commit_message = (message or "").strip() or f"docs(folio): sync workspace ({datetime.now().strftime('%Y-%m-%d %H:%M')})"
+            cm_proc = _run_git(repo_root, ["commit", "-m", commit_message], timeout=20, env=env)
+            if cm_proc.returncode != 0:
+                raise GitCommandError(_format_git_output(cm_proc) or "git commit failed")
+            committed = True
+
+    if status.get("upstream"):
+        push_args = ["push"]
+    else:
+        branch = status.get("branch", "")
+        if not branch or branch.startswith("HEAD"):
+            raise ValueError("Cannot push from detached HEAD without upstream")
+        push_args = ["push", "-u", remote_name, branch]
+
+    push_proc = _run_git(repo_root, push_args, timeout=60, env=env)
+    if push_proc.returncode != 0:
+        raise GitCommandError(_format_git_output(push_proc) or "git push failed")
+
+    out = _format_git_output(push_proc)
+    if committed:
+        summary = f"Committed and pushed to {remote_name}."
+    elif "everything up-to-date" in out.lower():
+        summary = "Everything up-to-date."
+    else:
+        summary = f"Pushed to {remote_name}."
+    return {
+        "ok": True,
+        "action": "push",
+        "committed": committed,
+        "commit_message": commit_message,
+        "summary": summary,
+        "output": out,
+        "status": get_git_status(root),
+    }
+
+
+def git_set_remote_workspace(root: Path, url: str, init_if_needed: bool = True) -> dict[str, Any]:
+    """Initialize repository if requested and configure origin remote URL."""
+    clean_url = validate_remote_url(url)
+    if shutil.which("git") is None:
+        raise GitCommandError("git executable not found in PATH")
+    status = get_git_status(root)
+    if not status.get("is_repo"):
+        if not init_if_needed:
+            raise ValueError("Current workspace is not a Git repository")
+        init_proc = _run_git(root, ["init", "-b", "main"], timeout=15)
+        if init_proc.returncode != 0:
+            init_proc = _run_git(root, ["init"], timeout=15)
+        if init_proc.returncode != 0:
+            raise GitCommandError(_format_git_output(init_proc) or "git init failed")
+        repo_root = root.resolve()
+    else:
+        repo_root = Path(status["repo_root"])
+
+    check_origin = _run_git(repo_root, ["remote", "get-url", "origin"], timeout=10)
+    rem_args = ["remote", "set-url", "origin", clean_url] if check_origin.returncode == 0 else ["remote", "add", "origin", clean_url]
+    rem_proc = _run_git(repo_root, rem_args, timeout=15)
+    if rem_proc.returncode != 0:
+        raise GitCommandError(_format_git_output(rem_proc) or "Failed to configure origin remote")
+    return {"ok": True, "status": get_git_status(root)}
+
+
 class WorkspaceHTTPServer(ThreadingHTTPServer):
     """Threaded HTTP server carrying thread-safe mutable workspace root."""
 
@@ -283,6 +598,8 @@ class MdPreviewerHandler(SimpleHTTPRequestHandler):
             self._send_json(HTTPStatus.FORBIDDEN, {"error": str(exc)})
         elif isinstance(exc, FileNotFoundError):
             self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+        elif isinstance(exc, GitCommandError):
+            self._send_json(HTTPStatus.CONFLICT, {"error": str(exc)})
         elif isinstance(exc, (ValueError, json.JSONDecodeError, KeyError)):
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
         else:
@@ -392,6 +709,8 @@ class MdPreviewerHandler(SimpleHTTPRequestHandler):
                 limit = min(max(int(query.get("limit", ["50"])[0] or "50"), 1), 200)
                 results = search_workspace_files(root, q, limit=limit)
                 self._send_json(HTTPStatus.OK, {"query": q, "results": results})
+            elif parsed.path == "/api/git/status":
+                self._send_json(HTTPStatus.OK, get_git_status(root))
             else:
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Unknown API endpoint: {parsed.path}"})
         except Exception as exc:
@@ -491,6 +810,18 @@ class MdPreviewerHandler(SimpleHTTPRequestHandler):
                         "size": len(binary),
                     },
                 )
+            elif parsed.path == "/api/git/fetch":
+                self._send_json(HTTPStatus.OK, git_fetch_workspace(root))
+            elif parsed.path == "/api/git/pull":
+                self._send_json(HTTPStatus.OK, git_pull_workspace(root))
+            elif parsed.path == "/api/git/push":
+                msg = str(body.get("message", ""))
+                auto_commit = bool(body.get("auto_commit", True))
+                self._send_json(HTTPStatus.OK, git_push_workspace(root, message=msg, auto_commit=auto_commit))
+            elif parsed.path == "/api/git/remote":
+                url = str(body.get("url", ""))
+                init_if_needed = bool(body.get("init_if_needed", True))
+                self._send_json(HTTPStatus.OK, git_set_remote_workspace(root, url=url, init_if_needed=init_if_needed))
             else:
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Unknown API endpoint: {parsed.path}"})
         except Exception as exc:

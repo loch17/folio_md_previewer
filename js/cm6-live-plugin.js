@@ -890,6 +890,7 @@
     let tabSize = Number(opts.tabSize) === 4 ? 4 : 2;
     let autoPair = opts.autoPair !== false;
     let smartEnter = opts.smartEnter !== false;
+    let caretCenterRaf = 0;
 
     function dispatchChange(docFrom, docTo, insert, selFrom, selTo) {
       view.dispatch({
@@ -1018,10 +1019,14 @@
       if ((update.docChanged || update.selectionSet) && typeof opts.onCursorChange === 'function') {
         const pos = update.state.selection.main.head;
         const line = update.state.doc.lineAt(pos);
+        const isPointerDrag =
+          !update.state.selection.main.empty &&
+          update.transactions.some((tr) => tr.isUserEvent('select.pointer'));
         opts.onCursorChange({
           line: line.number,
           col: pos - line.from + 1,
           pos,
+          isPointerDrag,
         });
       }
       if (update.geometryChanged && typeof opts.onGeometryChange === 'function') {
@@ -1076,6 +1081,49 @@
       const baseTop = view.lineBlockAt(0).top;
       if (baseTop > 0) return 0;
       return parseFloat(getComputedStyle(view.contentDOM).paddingTop) || 0;
+    }
+
+    function readCenterMeasurement() {
+      const scroller = view.scrollDOM;
+      if (!scroller || scroller.clientHeight <= 0) return null;
+      const pos = view.state.selection.main.head;
+      const coords = view.coordsAtPos(pos);
+      const scrollerRect = scroller.getBoundingClientRect();
+      const block = view.lineBlockAt(pos);
+      return {
+        coords,
+        scrollerTop: scrollerRect.top,
+        scrollTop: scroller.scrollTop,
+        clientHeight: scroller.clientHeight,
+        scrollHeight: scroller.scrollHeight,
+        blockTop: block.top,
+        blockHeight: block.height,
+        topPad: getContentTopPadding(),
+      };
+    }
+
+    function applyCenterMeasurement(m, allowCoarseScroll) {
+      if (!m) return false;
+      const scroller = view.scrollDOM;
+      const targetOffset = m.clientHeight * 0.45;
+      const maxScroll = Math.max(0, m.scrollHeight - m.clientHeight);
+      if (m.coords) {
+        const caretMid = (m.coords.top + m.coords.bottom) * 0.5;
+        const caretDocY = m.scrollTop + (caretMid - m.scrollerTop);
+        const desired = Math.max(0, Math.min(maxScroll, caretDocY - targetOffset));
+        if (Math.abs(scroller.scrollTop - desired) > 1.5) {
+          scroller.scrollTop = desired;
+        }
+        return true;
+      }
+      if (allowCoarseScroll) {
+        const approxMid = m.topPad + m.blockTop + Math.min(m.blockHeight, 24) * 0.5;
+        const coarse = Math.max(0, Math.min(maxScroll, approxMid - targetOffset));
+        if (Math.abs(scroller.scrollTop - coarse) > 1.5) {
+          scroller.scrollTop = coarse;
+        }
+      }
+      return false;
     }
 
     return {
@@ -1174,18 +1222,32 @@
       scrollToLine(lineNum, focus = true) {
         const clamped = Math.max(1, Math.min(lineNum, view.state.doc.lines));
         const lineFrom = view.state.doc.line(clamped).from;
-        const targetTop = Math.max(0, view.lineBlockAt(lineFrom).top - view.scrollDOM.clientHeight * 0.25);
+        const targetTop = Math.max(
+          0,
+          view.lineBlockAt(lineFrom).top + getContentTopPadding() - view.scrollDOM.clientHeight * 0.25
+        );
         view.dispatch({ selection: { anchor: lineFrom } });
         view.scrollDOM.scrollTop = targetTop;
         if (focus) view.focus();
       },
       keepCaretCentered() {
-        const pos = view.state.selection.main.head;
-        const block = view.lineBlockAt(pos);
-        const desired = Math.max(0, block.top - view.scrollDOM.clientHeight * 0.45);
-        if (Math.abs(view.scrollDOM.scrollTop - desired) > 30) {
-          view.scrollDOM.scrollTop = desired;
+        if (caretCenterRaf) {
+          cancelAnimationFrame(caretCenterRaf);
+          caretCenterRaf = 0;
         }
+        view.requestMeasure({
+          key: 'folio-typewriter-center',
+          read: readCenterMeasurement,
+          write(m) {
+            const centered = applyCenterMeasurement(m, true);
+            if (m && !centered) {
+              caretCenterRaf = requestAnimationFrame(() => {
+                caretCenterRaf = 0;
+                applyCenterMeasurement(readCenterMeasurement(), false);
+              });
+            }
+          },
+        });
       },
       setLivePreview(enabled) {
         liveEnabled = Boolean(enabled);

@@ -281,6 +281,47 @@
       window.location.href = mode === 'slip' ? 'nano.html' : 'index.html';
       return res;
     },
+
+    gitStatus() {
+      if (isDesktopMode()) {
+        return invokeTauri('api_git_status');
+      }
+      return requestJson('/api/git/status', { method: 'GET' });
+    },
+
+    gitFetch() {
+      if (isDesktopMode()) {
+        return invokeTauri('api_git_fetch');
+      }
+      return requestJson('/api/git/fetch', { method: 'POST', body: '{}' });
+    },
+
+    gitPull() {
+      if (isDesktopMode()) {
+        return invokeTauri('api_git_pull');
+      }
+      return requestJson('/api/git/pull', { method: 'POST', body: '{}' });
+    },
+
+    gitPush(message = '', autoCommit = true) {
+      if (isDesktopMode()) {
+        return invokeTauri('api_git_push', { message, autoCommit });
+      }
+      return requestJson('/api/git/push', {
+        method: 'POST',
+        body: JSON.stringify({ message, auto_commit: autoCommit }),
+      });
+    },
+
+    gitSetRemote(url, initIfNeeded = true) {
+      if (isDesktopMode()) {
+        return invokeTauri('api_git_set_remote', { url, initIfNeeded });
+      }
+      return requestJson('/api/git/remote', {
+        method: 'POST',
+        body: JSON.stringify({ url, init_if_needed: initIfNeeded }),
+      });
+    },
   };
 
   global.MdApi = MdApi;

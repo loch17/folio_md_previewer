@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -171,6 +172,65 @@ class ServerApiTests(unittest.TestCase):
             self.assertIn("image/svg+xml", headers.get("content-type", ""))
             self.assertIn("no-cache", headers.get("cache-control", ""))
             self.assertIn(b"<svg", raw)
+
+    def test_git_sync_push_fetch_and_pull(self) -> None:
+        with tempfile.TemporaryDirectory() as remote_tmp, tempfile.TemporaryDirectory() as peer_tmp:
+            bare_dir = Path(remote_tmp) / "remote.git"
+            subprocess.run(["git", "init", "--bare", "-b", "main", str(bare_dir)], check=True, capture_output=True)
+            remote_uri = bare_dir.resolve().as_uri()
+
+            # Initially not a git repo
+            status, raw, _ = self.request("GET", "/api/git/status")
+            self.assertEqual(status, 200)
+            st0 = json.loads(raw.decode("utf-8"))
+            self.assertTrue(st0["git_available"])
+            self.assertFalse(st0["is_repo"])
+
+            # Invalid remote URL rejected with 400
+            status, _, _ = self.request("POST", "/api/git/remote", {"url": "--upload-pack=evil"})
+            self.assertEqual(status, 400)
+
+            # Init repo & connect remote
+            status, raw, _ = self.request("POST", "/api/git/remote", {"url": remote_uri, "init_if_needed": True})
+            self.assertEqual(status, 200)
+            res_rem = json.loads(raw.decode("utf-8"))
+            self.assertTrue(res_rem["status"]["is_repo"])
+            self.assertEqual(res_rem["status"]["remote_url"], remote_uri)
+            self.assertGreater(res_rem["status"]["changed_count"], 0)
+
+            subprocess.run(["git", "-C", str(self.root), "config", "user.name", "Folio Test"], check=True)
+            subprocess.run(["git", "-C", str(self.root), "config", "user.email", "test@folio.local"], check=True)
+
+            # One-click push auto-commits & sets upstream
+            status, raw, _ = self.request("POST", "/api/git/push", {"message": "initial notes sync"})
+            self.assertEqual(status, 200)
+            res_push = json.loads(raw.decode("utf-8"))
+            self.assertTrue(res_push["committed"])
+            self.assertTrue(res_push["status"]["clean"])
+            self.assertIsNotNone(res_push["status"]["upstream"])
+
+            # Peer clones, commits & pushes a new file
+            peer_dir = Path(peer_tmp) / "peer"
+            subprocess.run(["git", "clone", remote_uri, str(peer_dir)], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(peer_dir), "config", "user.name", "Peer"], check=True)
+            subprocess.run(["git", "-C", str(peer_dir), "config", "user.email", "peer@folio.local"], check=True)
+            (peer_dir / "from_peer.md").write_text("# Peer Note\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(peer_dir), "add", "-A"], check=True)
+            subprocess.run(["git", "-C", str(peer_dir), "commit", "-m", "peer note"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(peer_dir), "push"], check=True, capture_output=True)
+
+            # Fetch detects behind == 1
+            status, raw, _ = self.request("POST", "/api/git/fetch", {})
+            self.assertEqual(status, 200)
+            res_fetch = json.loads(raw.decode("utf-8"))
+            self.assertEqual(res_fetch["status"]["behind"], 1)
+
+            # One-click pull brings in from_peer.md
+            status, raw, _ = self.request("POST", "/api/git/pull", {})
+            self.assertEqual(status, 200)
+            res_pull = json.loads(raw.decode("utf-8"))
+            self.assertEqual(res_pull["status"]["behind"], 0)
+            self.assertTrue((self.root / "from_peer.md").is_file())
 
 
 if __name__ == "__main__":

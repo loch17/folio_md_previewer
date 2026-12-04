@@ -50,8 +50,18 @@
         <button id="btn-nano" class="tb-btn tb-icon-btn" type="button" title="Open Folio Slip (/slip)" aria-label="Open Folio Slip">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M15 3v5h5"/><line x1="8" y1="13" x2="15" y2="13"/><line x1="8" y1="17" x2="12" y2="17"/></svg>
         </button>
-        <button id="btn-zen" class="tb-btn tb-icon-btn" type="button" title="Toggle Zen Mode (/zen)" aria-label="Toggle Zen Mode">
+        <button id="btn-zen" class="tb-btn tb-icon-btn" type="button" title="Toggle Zen Mode (/zen)" aria-label="Toggle Zen Mode" aria-pressed="false">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 8.5 6"/><circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/></svg>
+        </button>
+        <button id="btn-typewriter" class="tb-btn tb-icon-btn" type="button" title="Toggle Typewriter Centering (/typewriter)" aria-label="Toggle Typewriter Centering" aria-pressed="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 9.5V4.5a1 1 0 0 1 1-1h7a1 1 0 0 1 1 1v5"/><line x1="2.5" y1="11.5" x2="4.5" y2="11.5"/><line x1="19.5" y1="11.5" x2="21.5" y2="11.5"/><rect x="4.5" y="9.5" width="15" height="11" rx="2.2"/><circle cx="8.5" cy="13.5" r="0.95" fill="currentColor" stroke="none"/><circle cx="12" cy="13.5" r="0.95" fill="currentColor" stroke="none"/><circle cx="15.5" cy="13.5" r="0.95" fill="currentColor" stroke="none"/><line x1="8.5" y1="17.2" x2="15.5" y2="17.2"/></svg>
+        </button>
+        <span id="git-toolbar-sep" class="tb-sep" aria-hidden="true" hidden></span>
+        <button id="btn-git-pull" class="tb-btn tb-icon-btn" type="button" title="Git Pull from GitHub (/git pull)" aria-label="Git Pull" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="18.5" r="2.2"/><path d="M12 4v10.5"/><path d="M7.5 10 12 14.5 16.5 10"/><path d="M5 18.5h4.8M14.2 18.5H19"/></svg>
+        </button>
+        <button id="btn-git-push" class="tb-btn tb-icon-btn" type="button" title="Git Commit & Push to GitHub (/git push)" aria-label="Git Push" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="18.5" r="2.2"/><path d="M12 14.5V4"/><path d="M7.5 8.5 12 4l4.5 4.5"/><path d="M5 18.5h4.8M14.2 18.5H19"/></svg>
         </button>
         <button id="btn-save" class="tb-btn" type="button" title="Save (Ctrl+S)">Save</button>
         <button id="btn-settings" class="tb-btn" type="button" title="Preferences (Ctrl+,)">
@@ -184,8 +194,7 @@
           <button type="button" id="pill-live" class="status-mode-pill" title="Toggle CM6 Live Preview (/live)">Live</button>
           <button type="button" id="pill-sync" class="status-mode-pill" title="Toggle Sync Scroll (/sync)">Sync</button>
           <button type="button" id="pill-autosave" class="status-mode-pill" title="Toggle Autosave (/autosave)">Autosave</button>
-          <button type="button" id="pill-typewriter" class="status-mode-pill" title="Toggle Typewriter Centering (/typewriter)">Typewriter</button>
-          <button type="button" id="pill-zen" class="status-mode-pill" title="Toggle Zen Mode (/zen)">Zen</button>
+          <button type="button" id="status-git" class="status-mode-pill status-git-pill" title="Git Sync Status (/git)" hidden>Git</button>
         </div>
         <span id="cursor-pos">Ln 1, Col 1</span>
         <span>UTF-8 · GFM + KaTeX + Mermaid</span>
@@ -648,6 +657,71 @@
         <span><kbd>Tab</kbd> Complete</span>
         <span><kbd>Enter</kbd> Run</span>
         <span><kbd>Esc</kbd> Close</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Git & GitHub Sync Modal -->
+  <div id="git-modal" class="modal-backdrop" hidden>
+    <div class="modal-card git-card" role="dialog" aria-modal="true" aria-labelledby="git-modal-title">
+      <div class="git-modal-header">
+        <div class="git-modal-title-wrap">
+          <h2 id="git-modal-title">Git &amp; GitHub Sync</h2>
+          <span id="git-branch-badge" class="git-branch-badge" hidden>main</span>
+        </div>
+        <div class="git-modal-header-actions">
+          <button id="btn-git-refresh" class="mini-btn" type="button" title="Refresh Git Status">Refresh</button>
+          <button id="btn-close-git" class="modal-close-btn" type="button" title="Close (Esc)">✕</button>
+        </div>
+      </div>
+
+      <div class="git-modal-body">
+        <div id="git-summary-card" class="git-summary-card">
+          <div class="git-summary-row">
+            <span class="git-summary-label">Repository</span>
+            <span id="git-repo-label" class="git-summary-value">Checking...</span>
+          </div>
+          <div class="git-summary-row">
+            <span class="git-summary-label">Remote (origin)</span>
+            <span id="git-remote-label" class="git-summary-value">Not configured</span>
+          </div>
+          <div id="git-sync-state-row" class="git-summary-row" hidden>
+            <span class="git-summary-label">Sync Status</span>
+            <span id="git-sync-state-label" class="git-summary-value">—</span>
+          </div>
+          <div id="git-last-commit-row" class="git-summary-row" hidden>
+            <span class="git-summary-label">Last Commit</span>
+            <span id="git-last-commit-label" class="git-summary-value">—</span>
+          </div>
+        </div>
+
+        <div class="git-remote-setup">
+          <label class="git-field-label" for="git-remote-input">GitHub Remote URL (SSH or HTTPS)</label>
+          <div class="git-inline-row">
+            <input id="git-remote-input" type="text" autocomplete="off" spellcheck="false" placeholder="git@github.com:username/repo.git">
+            <button id="btn-git-set-remote" class="tb-btn" type="button">Connect</button>
+          </div>
+        </div>
+
+        <div id="git-sync-controls" class="git-sync-controls">
+          <label class="git-field-label" for="git-commit-input">Commit Message (optional for one-click sync)</label>
+          <input id="git-commit-input" type="text" autocomplete="off" placeholder="docs(folio): sync workspace notes">
+          <div class="git-action-bar">
+            <button id="btn-git-modal-fetch" class="tb-btn" type="button">Fetch</button>
+            <button id="btn-git-modal-pull" class="tb-btn" type="button">Pull</button>
+            <button id="btn-git-modal-push" class="tb-btn git-primary-btn" type="button">Commit &amp; Push</button>
+          </div>
+        </div>
+
+        <div class="git-changes-section">
+          <div class="git-section-header">
+            <span>Working Tree Changes</span>
+            <span id="git-changes-count" class="git-changes-count">0</span>
+          </div>
+          <ul id="git-changes-list" class="git-changes-list"></ul>
+        </div>
+
+        <pre id="git-output-log" class="git-output-log" hidden></pre>
       </div>
     </div>
   </div>

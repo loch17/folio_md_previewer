@@ -4,6 +4,7 @@ use serde::Serialize;
 use std::fs;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Output};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const IGNORED_DIRS: &[&str] = &[
@@ -132,6 +133,60 @@ pub struct SearchHit {
     pub name: String,
     pub line: usize,
     pub snippet: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct GitChangeItem {
+    pub code: String,
+    pub path: String,
+    pub staged: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct GitLastCommit {
+    pub hash: String,
+    pub message: String,
+    pub time: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct GitStatusResponse {
+    pub git_available: bool,
+    pub is_repo: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repo_root: Option<String>,
+    pub branch: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upstream: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remote_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remote_url: Option<String>,
+    pub ahead: u32,
+    pub behind: u32,
+    pub clean: bool,
+    pub changed_count: usize,
+    pub staged_count: usize,
+    pub unstaged_count: usize,
+    pub untracked_count: usize,
+    pub has_conflicts: bool,
+    pub changes: Vec<GitChangeItem>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_commit: Option<GitLastCommit>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct GitActionResponse {
+    pub ok: bool,
+    pub action: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub committed: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commit_message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    pub output: String,
+    pub status: GitStatusResponse,
 }
 
 pub fn strip_verbatim(p: &Path) -> PathBuf {
@@ -745,6 +800,560 @@ pub fn read_raw_asset(root: &Path, rel: &str) -> Result<(Vec<u8>, &'static str),
     Ok((data, guess_mime(&target)))
 }
 
+fn configure_git_command(cmd: &mut Command, cwd: &Path, ssh_override: Option<&str>) {
+    cmd.current_dir(cwd);
+    cmd.env("GIT_TERMINAL_PROMPT", "0");
+    if let Some(ssh_cmd) = ssh_override {
+        cmd.env("GIT_SSH_COMMAND", ssh_cmd);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+}
+
+fn resolve_windows_ssh_override(cwd: &Path) -> Option<String> {
+    #[cfg(windows)]
+    {
+        if std::env::var_os("GIT_SSH_COMMAND").is_some_and(|v| !v.is_empty()) {
+            return None;
+        }
+        let sys_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+        let win_ssh = PathBuf::from(sys_root).join("System32").join("OpenSSH").join("ssh.exe");
+        if !win_ssh.is_file() {
+            return None;
+        }
+        let user_ssh_ok = std::env::var("USERPROFILE")
+            .ok()
+            .is_some_and(|p| PathBuf::from(p).join(".ssh").is_dir());
+        let home_ssh_ok = std::env::var("HOME")
+            .ok()
+            .is_some_and(|h| PathBuf::from(h).join(".ssh").is_dir());
+        if !user_ssh_ok || home_ssh_ok {
+            return None;
+        }
+        let mut cfg_cmd = Command::new("git");
+        cfg_cmd.args(["config", "--get", "core.sshCommand"]);
+        configure_git_command(&mut cfg_cmd, cwd, None);
+        if let Ok(out) = cfg_cmd.output() {
+            if out.status.success() && !String::from_utf8_lossy(&out.stdout).trim().is_empty() {
+                return None;
+            }
+        }
+        return Some(win_ssh.to_string_lossy().replace('\\', "/"));
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = cwd;
+        None
+    }
+}
+
+fn run_git_raw(cwd: &Path, args: &[&str], ssh_override: Option<&str>) -> std::io::Result<Output> {
+    let mut cmd = Command::new("git");
+    cmd.args(["-c", "core.quotepath=false"]);
+    cmd.args(args);
+    configure_git_command(&mut cmd, cwd, ssh_override);
+    cmd.output()
+}
+
+fn format_git_output(out: &Output) -> String {
+    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    match (stdout.is_empty(), stderr.is_empty()) {
+        (true, true) => String::new(),
+        (false, true) => stdout,
+        (true, false) => stderr,
+        (false, false) => format!("{stdout}\n{stderr}"),
+    }
+}
+
+pub fn validate_remote_url(raw_url: &str) -> Result<String, ApiError> {
+    let url = raw_url.trim();
+    if url.is_empty() || url.len() > 512 {
+        return Err(ApiError::bad_request("Remote URL must be between 1 and 512 characters"));
+    }
+    if url.starts_with('-') || url.chars().any(|c| c.is_whitespace() || (c as u32) < 32) {
+        return Err(ApiError::bad_request("Remote URL contains invalid characters"));
+    }
+    let valid_prefix = url.starts_with("https://")
+        || url.starts_with("http://")
+        || url.starts_with("ssh://")
+        || url.starts_with("file://")
+        || (url.starts_with("git@") && url.contains(':'));
+    if !valid_prefix {
+        return Err(ApiError::bad_request(
+            "Unsupported remote URL format (expected https://, ssh://, git@..., or file://)",
+        ));
+    }
+    Ok(url.to_string())
+}
+
+fn empty_git_status(git_available: bool) -> GitStatusResponse {
+    GitStatusResponse {
+        git_available,
+        is_repo: false,
+        repo_root: None,
+        branch: String::new(),
+        upstream: None,
+        remote_name: None,
+        remote_url: None,
+        ahead: 0,
+        behind: 0,
+        clean: true,
+        changed_count: 0,
+        staged_count: 0,
+        unstaged_count: 0,
+        untracked_count: 0,
+        has_conflicts: false,
+        changes: Vec::new(),
+        last_commit: None,
+    }
+}
+
+fn pretty_local_timestamp() -> String {
+    let compact = local_timestamp_compact();
+    if compact.len() >= 13 {
+        format!(
+            "{}-{}-{} {}:{}",
+            &compact[0..4],
+            &compact[4..6],
+            &compact[6..8],
+            &compact[9..11],
+            &compact[11..13]
+        )
+    } else {
+        compact
+    }
+}
+
+pub fn git_status(root: &Path) -> Result<GitStatusResponse, ApiError> {
+    let ssh_override = resolve_windows_ssh_override(root);
+    let ssh_ref = ssh_override.as_deref();
+    let top = match run_git_raw(root, &["rev-parse", "--show-toplevel"], ssh_ref) {
+        Ok(out) => out,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(empty_git_status(false)),
+        Err(err) => return Err(ApiError::internal(err.to_string())),
+    };
+    if !top.status.success() {
+        return Ok(empty_git_status(true));
+    }
+    let top_str = String::from_utf8_lossy(&top.stdout).trim().to_string();
+    if top_str.is_empty() {
+        return Ok(empty_git_status(true));
+    }
+    let repo_root = fs::canonicalize(&top_str).unwrap_or_else(|_| PathBuf::from(&top_str));
+
+    let st = run_git_raw(&repo_root, &["status", "--porcelain=v2", "--branch"], ssh_ref)
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+    if !st.status.success() {
+        let msg = format_git_output(&st);
+        return Err(ApiError::conflict(
+            if msg.is_empty() { "Failed to read git status".to_string() } else { msg },
+            None,
+            None,
+        ));
+    }
+
+    let mut branch = String::new();
+    let mut upstream: Option<String> = None;
+    let mut ahead: u32 = 0;
+    let mut behind: u32 = 0;
+    let mut staged_count: usize = 0;
+    let mut unstaged_count: usize = 0;
+    let mut untracked_count: usize = 0;
+    let mut has_conflicts = false;
+    let mut changes: Vec<GitChangeItem> = Vec::new();
+
+    for line in String::from_utf8_lossy(&st.stdout).lines() {
+        if let Some(rest) = line.strip_prefix("# branch.head ") {
+            let head = rest.trim();
+            branch = if head == "(detached)" {
+                "HEAD (detached)".to_string()
+            } else {
+                head.to_string()
+            };
+        } else if let Some(rest) = line.strip_prefix("# branch.upstream ") {
+            let up = rest.trim();
+            upstream = if up.is_empty() { None } else { Some(up.to_string()) };
+        } else if let Some(rest) = line.strip_prefix("# branch.ab ") {
+            for token in rest.split_whitespace() {
+                if let Some(a) = token.strip_prefix('+') {
+                    ahead = a.parse::<u32>().unwrap_or(0);
+                } else if let Some(b) = token.strip_prefix('-') {
+                    behind = b.parse::<u32>().unwrap_or(0);
+                }
+            }
+        } else if let Some(rest) = line.strip_prefix("? ") {
+            untracked_count += 1;
+            changes.push(GitChangeItem {
+                code: "??".to_string(),
+                path: rest.to_string(),
+                staged: false,
+            });
+        } else if line.starts_with("1 ") || line.starts_with("2 ") {
+            let parts: Vec<&str> = line.splitn(9, ' ').collect();
+            let xy = parts.get(1).copied().unwrap_or("..");
+            let mut raw_path = parts.get(8).copied().unwrap_or("");
+            if line.starts_with("2 ") {
+                if let Some((new_p, _)) = raw_path.split_once('\t') {
+                    raw_path = new_p;
+                }
+            }
+            let x_code = xy.chars().next().unwrap_or('.');
+            let y_code = xy.chars().nth(1).unwrap_or('.');
+            if x_code != '.' {
+                staged_count += 1;
+            }
+            if y_code != '.' {
+                unstaged_count += 1;
+            }
+            let code = if x_code != '.' { x_code } else { y_code };
+            changes.push(GitChangeItem {
+                code: code.to_string(),
+                path: raw_path.to_string(),
+                staged: x_code != '.',
+            });
+        } else if line.starts_with("u ") {
+            has_conflicts = true;
+            let parts: Vec<&str> = line.splitn(11, ' ').collect();
+            let raw_path = parts.get(10).copied().unwrap_or("");
+            changes.push(GitChangeItem {
+                code: "U".to_string(),
+                path: raw_path.to_string(),
+                staged: false,
+            });
+        }
+    }
+
+    let remote_name = if let Some(ref up) = upstream {
+        up.split('/').next().map(str::to_string)
+    } else if let Ok(rem_out) = run_git_raw(&repo_root, &["remote"], ssh_ref) {
+        if rem_out.status.success() {
+            let remotes: Vec<String> = String::from_utf8_lossy(&rem_out.stdout)
+                .lines()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect();
+            if remotes.iter().any(|r| r == "origin") {
+                Some("origin".to_string())
+            } else {
+                remotes.into_iter().next()
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let remote_url = remote_name.as_deref().and_then(|rn| {
+        run_git_raw(&repo_root, &["remote", "get-url", rn], ssh_ref)
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .filter(|s| !s.is_empty())
+    });
+
+    let last_commit = run_git_raw(&repo_root, &["log", "-n", "1", "--format=%h\x1f%s\x1f%ci"], ssh_ref)
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| {
+            let text = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            let fields: Vec<&str> = text.split('\x1f').collect();
+            if fields.len() >= 3 {
+                Some(GitLastCommit {
+                    hash: fields[0].to_string(),
+                    message: fields[1].to_string(),
+                    time: fields[2].to_string(),
+                })
+            } else {
+                None
+            }
+        });
+
+    let changed_count = changes.len();
+    Ok(GitStatusResponse {
+        git_available: true,
+        is_repo: true,
+        repo_root: Some(display_path(&repo_root)),
+        branch: if branch.is_empty() { "HEAD".to_string() } else { branch },
+        upstream,
+        remote_name,
+        remote_url,
+        ahead,
+        behind,
+        clean: changed_count == 0,
+        changed_count,
+        staged_count,
+        unstaged_count,
+        untracked_count,
+        has_conflicts,
+        changes,
+        last_commit,
+    })
+}
+
+pub fn git_fetch(root: &Path) -> Result<GitActionResponse, ApiError> {
+    let status = git_status(root)?;
+    if !status.is_repo {
+        return Err(ApiError::bad_request("Current workspace is not a Git repository"));
+    }
+    let remote_name = status
+        .remote_name
+        .as_deref()
+        .filter(|_| status.remote_url.is_some())
+        .ok_or_else(|| ApiError::bad_request("No Git remote configured"))?;
+    let repo_root = PathBuf::from(status.repo_root.as_deref().unwrap_or("."));
+    let ssh_override = resolve_windows_ssh_override(&repo_root);
+    let out = run_git_raw(&repo_root, &["fetch", "--prune", remote_name], ssh_override.as_deref())
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+    let msg = format_git_output(&out);
+    if !out.status.success() {
+        return Err(ApiError::conflict(
+            if msg.is_empty() { "git fetch failed".to_string() } else { msg },
+            None,
+            None,
+        ));
+    }
+    Ok(GitActionResponse {
+        ok: true,
+        action: "fetch".to_string(),
+        committed: None,
+        commit_message: None,
+        summary: Some(format!("Fetched from {remote_name}.")),
+        output: msg,
+        status: git_status(root)?,
+    })
+}
+
+pub fn git_pull(root: &Path) -> Result<GitActionResponse, ApiError> {
+    let status = git_status(root)?;
+    if !status.is_repo {
+        return Err(ApiError::bad_request("Current workspace is not a Git repository"));
+    }
+    if status.has_conflicts {
+        return Err(ApiError::conflict(
+            "Unresolved merge conflicts exist; resolve them before pulling",
+            None,
+            None,
+        ));
+    }
+    let remote_name = status
+        .remote_name
+        .as_deref()
+        .filter(|_| status.remote_url.is_some())
+        .ok_or_else(|| ApiError::bad_request("No Git remote configured"))?;
+    let repo_root = PathBuf::from(status.repo_root.as_deref().unwrap_or("."));
+    let ssh_override = resolve_windows_ssh_override(&repo_root);
+
+    let mut args = vec!["pull", "--rebase", "--autostash"];
+    if status.upstream.is_none() {
+        if status.branch.is_empty() || status.branch.starts_with("HEAD") {
+            return Err(ApiError::bad_request("Cannot pull in detached HEAD state without upstream"));
+        }
+        args.push(remote_name);
+        args.push(status.branch.as_str());
+    }
+
+    let out = run_git_raw(&repo_root, &args, ssh_override.as_deref())
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+    let msg = format_git_output(&out);
+    if !out.status.success() {
+        return Err(ApiError::conflict(
+            if msg.is_empty() { "git pull failed".to_string() } else { msg },
+            None,
+            None,
+        ));
+    }
+    let summary = if msg.to_lowercase().contains("up to date") {
+        "Already up to date.".to_string()
+    } else {
+        "Pulled latest changes from remote.".to_string()
+    };
+    Ok(GitActionResponse {
+        ok: true,
+        action: "pull".to_string(),
+        committed: None,
+        commit_message: None,
+        summary: Some(summary),
+        output: msg,
+        status: git_status(root)?,
+    })
+}
+
+pub fn git_push(root: &Path, message: &str, auto_commit: bool) -> Result<GitActionResponse, ApiError> {
+    let status = git_status(root)?;
+    if !status.is_repo {
+        return Err(ApiError::bad_request("Current workspace is not a Git repository"));
+    }
+    if status.has_conflicts {
+        return Err(ApiError::conflict(
+            "Unresolved merge conflicts exist; resolve them before pushing",
+            None,
+            None,
+        ));
+    }
+    let remote_name = status
+        .remote_name
+        .as_deref()
+        .filter(|_| status.remote_url.is_some())
+        .ok_or_else(|| ApiError::bad_request("No Git remote configured"))?;
+    let repo_root = PathBuf::from(status.repo_root.as_deref().unwrap_or("."));
+    let ssh_override = resolve_windows_ssh_override(&repo_root);
+    let ssh_ref = ssh_override.as_deref();
+
+    let mut committed = false;
+    let mut commit_message: Option<String> = None;
+
+    if status.changed_count > 0 {
+        if !auto_commit {
+            return Err(ApiError::bad_request("Uncommitted changes present; commit first"));
+        }
+        let uname = run_git_raw(&repo_root, &["config", "--get", "user.name"], ssh_ref)
+            .map_err(|e| ApiError::internal(e.to_string()))?;
+        let uemail = run_git_raw(&repo_root, &["config", "--get", "user.email"], ssh_ref)
+            .map_err(|e| ApiError::internal(e.to_string()))?;
+        if !uname.status.success()
+            || String::from_utf8_lossy(&uname.stdout).trim().is_empty()
+            || !uemail.status.success()
+            || String::from_utf8_lossy(&uemail.stdout).trim().is_empty()
+        {
+            return Err(ApiError::bad_request(
+                "Git user.name and user.email must be configured before committing",
+            ));
+        }
+        let add_out = run_git_raw(&repo_root, &["add", "-A"], ssh_ref)
+            .map_err(|e| ApiError::internal(e.to_string()))?;
+        if !add_out.status.success() {
+            let msg = format_git_output(&add_out);
+            return Err(ApiError::conflict(
+                if msg.is_empty() { "git add failed".to_string() } else { msg },
+                None,
+                None,
+            ));
+        }
+        let diff_chk = run_git_raw(&repo_root, &["diff", "--cached", "--quiet"], ssh_ref)
+            .map_err(|e| ApiError::internal(e.to_string()))?;
+        if !diff_chk.status.success() {
+            let trimmed = message.trim();
+            let final_msg = if trimmed.is_empty() {
+                format!("docs(folio): sync workspace ({})", pretty_local_timestamp())
+            } else {
+                trimmed.to_string()
+            };
+            let cm_out = run_git_raw(&repo_root, &["commit", "-m", &final_msg], ssh_ref)
+                .map_err(|e| ApiError::internal(e.to_string()))?;
+            if !cm_out.status.success() {
+                let msg = format_git_output(&cm_out);
+                return Err(ApiError::conflict(
+                    if msg.is_empty() { "git commit failed".to_string() } else { msg },
+                    None,
+                    None,
+                ));
+            }
+            committed = true;
+            commit_message = Some(final_msg);
+        }
+    }
+
+    let push_out = if status.upstream.is_some() {
+        run_git_raw(&repo_root, &["push"], ssh_ref)
+    } else {
+        if status.branch.is_empty() || status.branch.starts_with("HEAD") {
+            return Err(ApiError::bad_request("Cannot push from detached HEAD without upstream"));
+        }
+        run_git_raw(&repo_root, &["push", "-u", remote_name, &status.branch], ssh_ref)
+    }
+    .map_err(|e| ApiError::internal(e.to_string()))?;
+
+    let msg = format_git_output(&push_out);
+    if !push_out.status.success() {
+        return Err(ApiError::conflict(
+            if msg.is_empty() { "git push failed".to_string() } else { msg },
+            None,
+            None,
+        ));
+    }
+    let summary = if committed {
+        format!("Committed and pushed to {remote_name}.")
+    } else if msg.to_lowercase().contains("everything up-to-date") {
+        "Everything up-to-date.".to_string()
+    } else {
+        format!("Pushed to {remote_name}.")
+    };
+
+    Ok(GitActionResponse {
+        ok: true,
+        action: "push".to_string(),
+        committed: Some(committed),
+        commit_message,
+        summary: Some(summary),
+        output: msg,
+        status: git_status(root)?,
+    })
+}
+
+pub fn git_set_remote(root: &Path, url: &str, init_if_needed: bool) -> Result<GitActionResponse, ApiError> {
+    let clean_url = validate_remote_url(url)?;
+    let status = git_status(root)?;
+    if !status.git_available {
+        return Err(ApiError::conflict("git executable not found in PATH", None, None));
+    }
+
+    let repo_root = if !status.is_repo {
+        if !init_if_needed {
+            return Err(ApiError::bad_request("Current workspace is not a Git repository"));
+        }
+        let init_out = match run_git_raw(root, &["init", "-b", "main"], None) {
+            Ok(out) if out.status.success() => out,
+            _ => run_git_raw(root, &["init"], None).map_err(|e| ApiError::internal(e.to_string()))?,
+        };
+        if !init_out.status.success() {
+            let msg = format_git_output(&init_out);
+            return Err(ApiError::conflict(
+                if msg.is_empty() { "git init failed".to_string() } else { msg },
+                None,
+                None,
+            ));
+        }
+        fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf())
+    } else {
+        PathBuf::from(status.repo_root.as_deref().unwrap_or("."))
+    };
+
+    let has_origin = run_git_raw(&repo_root, &["remote", "get-url", "origin"], None)
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    let rem_args = if has_origin {
+        ["remote", "set-url", "origin", &clean_url]
+    } else {
+        ["remote", "add", "origin", &clean_url]
+    };
+    let rem_out = run_git_raw(&repo_root, &rem_args, None).map_err(|e| ApiError::internal(e.to_string()))?;
+    if !rem_out.status.success() {
+        let msg = format_git_output(&rem_out);
+        return Err(ApiError::conflict(
+            if msg.is_empty() { "Failed to configure origin remote".to_string() } else { msg },
+            None,
+            None,
+        ));
+    }
+
+    Ok(GitActionResponse {
+        ok: true,
+        action: "remote".to_string(),
+        committed: None,
+        commit_message: None,
+        summary: Some(format!("Configured origin remote: {clean_url}")),
+        output: format_git_output(&rem_out),
+        status: git_status(root)?,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -809,5 +1418,67 @@ mod tests {
         assert_eq!(mime, "image/png");
         assert_eq!(&bytes[..4], b"\x89PNG");
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn git_sync_remote_push_fetch_and_pull() {
+        let root = temp_workspace("git_ws");
+        let bare = temp_workspace("git_bare");
+        let peer = temp_workspace("git_peer");
+
+        create_entry(&root, "readme.md", "file", "# Folio Notes\n").unwrap();
+        let st0 = git_status(&root).unwrap();
+        assert!(st0.git_available);
+        assert!(!st0.is_repo);
+
+        // Reject unsafe remote URLs
+        assert_eq!(validate_remote_url("--upload-pack=bad").unwrap_err().status, 400);
+
+        let bare_init = Command::new("git")
+            .args(["init", "--bare", "-b", "main"])
+            .arg(&bare)
+            .output()
+            .unwrap();
+        assert!(bare_init.status.success());
+
+        let bare_canon = fs::canonicalize(&bare).unwrap();
+        let bare_clean = strip_verbatim(&bare_canon).to_string_lossy().replace('\\', "/");
+        let remote_uri = if bare_clean.starts_with('/') {
+            format!("file://{bare_clean}")
+        } else {
+            format!("file:///{bare_clean}")
+        };
+
+        let set_res = git_set_remote(&root, &remote_uri, true).unwrap();
+        assert!(set_res.status.is_repo);
+        assert_eq!(set_res.status.remote_url.as_deref(), Some(remote_uri.as_str()));
+
+        assert!(run_git_raw(&root, &["config", "user.name", "Folio Rust"], None).unwrap().status.success());
+        assert!(run_git_raw(&root, &["config", "user.email", "rust@folio.local"], None).unwrap().status.success());
+
+        let push_res = git_push(&root, "initial rust sync", true).unwrap();
+        assert_eq!(push_res.committed, Some(true));
+        assert!(push_res.status.clean);
+        assert!(push_res.status.upstream.is_some());
+
+        // Peer clones, adds file, commits, and pushes
+        assert!(Command::new("git").args(["clone", &remote_uri]).arg(&peer).output().unwrap().status.success());
+        assert!(run_git_raw(&peer, &["config", "user.name", "Peer"], None).unwrap().status.success());
+        assert!(run_git_raw(&peer, &["config", "user.email", "peer@folio.local"], None).unwrap().status.success());
+        create_entry(&peer, "peer.md", "file", "# From Peer\n").unwrap();
+        assert!(run_git_raw(&peer, &["add", "-A"], None).unwrap().status.success());
+        assert!(run_git_raw(&peer, &["commit", "-m", "peer change"], None).unwrap().status.success());
+        assert!(run_git_raw(&peer, &["push"], None).unwrap().status.success());
+
+        let fetch_res = git_fetch(&root).unwrap();
+        assert_eq!(fetch_res.status.behind, 1);
+
+        let pull_res = git_pull(&root).unwrap();
+        assert_eq!(pull_res.status.behind, 0);
+        assert!(root.join("peer.md").is_file());
+
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&bare);
+        let _ = fs::remove_dir_all(&peer);
     }
 }

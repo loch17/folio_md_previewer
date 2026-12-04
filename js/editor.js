@@ -45,7 +45,7 @@
         },
         onCursorChange(info) {
           if (typeof callbacks.onCursorChange === 'function') callbacks.onCursorChange(info);
-          if (typewriterEnabled && cmCtrl) cmCtrl.keepCaretCentered();
+          if (typewriterEnabled && cmCtrl && !info?.isPointerDrag) cmCtrl.keepCaretCentered();
         },
         onGeometryChange: callbacks.onGeometryChange,
         onImagePaste: callbacks.onImagePaste,
@@ -151,14 +151,16 @@
         cmCtrl.keepCaretCentered();
         return;
       }
+      if (textarea.clientHeight <= 0) return;
       const { line } = getCursorInfo();
       const style = getComputedStyle(textarea);
       const lineHeight = parseFloat(style.lineHeight) || 24;
       const padTop = parseFloat(style.paddingTop) || 0;
-      const caretY = (line - 1) * lineHeight + padTop;
-      const desired = caretY - textarea.clientHeight * 0.45;
-      if (Math.abs(textarea.scrollTop - desired) > lineHeight * 1.5) {
-        textarea.scrollTop = Math.max(0, desired);
+      const caretY = (line - 1) * lineHeight + padTop + lineHeight * 0.5;
+      const maxScroll = Math.max(0, textarea.scrollHeight - textarea.clientHeight);
+      const desired = Math.max(0, Math.min(maxScroll, caretY - textarea.clientHeight * 0.45));
+      if (Math.abs(textarea.scrollTop - desired) > 2) {
+        textarea.scrollTop = desired;
       }
     }
 
@@ -656,6 +658,7 @@
       getCursorInfo,
       getTopVisibleLine,
       scrollToLine,
+      keepCaretCentered,
       openFind,
       closeFind,
       hasSelection() {
