@@ -25,7 +25,6 @@
       // ignore
     }
     document.body.setAttribute('data-global-theme', globalTheme);
-    global.MdApi?.syncThemeBranding?.(document.body);
   }
 
   function setStatus(msg = '', isError = false) {

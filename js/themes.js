@@ -130,7 +130,6 @@
     rootStyle.setProperty('--reading-width', `${typo.readingWidth || 820}px`);
 
     syncControls();
-    global.MdApi?.syncThemeBranding?.(document.body);
     if (typeof onThemeChangeCallback === 'function') {
       onThemeChangeCallback({ globalTheme, previewDark: isPreviewDark() });
     }

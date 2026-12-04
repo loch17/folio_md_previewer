@@ -30,8 +30,6 @@ struct LauncherPrefs {
     #[serde(default)]
     recent_workspaces: Vec<String>,
     last_mode: Option<String>,
-    accent_hex: Option<String>,
-    on_accent_hex: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -321,144 +319,6 @@ fn schedule_dormant_trim(app: AppHandle) {
     });
 }
 
-fn parse_css_color(input: &str) -> Option<[u8; 3]> {
-    let s = input.trim();
-    if let Some(hex) = s.strip_prefix('#') {
-        if hex.len() == 6 {
-            let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
-            let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
-            let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
-            return Some([r, g, b]);
-        }
-        if hex.len() == 3 {
-            let r = u8::from_str_radix(&hex[0..1], 16).ok()? * 17;
-            let g = u8::from_str_radix(&hex[1..2], 16).ok()? * 17;
-            let b = u8::from_str_radix(&hex[2..3], 16).ok()? * 17;
-            return Some([r, g, b]);
-        }
-        return None;
-    }
-    if let Some(inner) = s.strip_prefix("rgb(").and_then(|v| v.strip_suffix(')')) {
-        let mut parts = inner.split(',').map(|p| p.trim().parse::<u8>().ok());
-        let r = parts.next()??;
-        let g = parts.next()??;
-        let b = parts.next()??;
-        return Some([r, g, b]);
-    }
-    None
-}
-
-fn sd_rounded_box(px: f32, py: f32, cx: f32, cy: f32, half_w: f32, half_h: f32, r: f32) -> f32 {
-    let qx = (px - cx).abs() - half_w + r;
-    let qy = (py - cy).abs() - half_h + r;
-    let out = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
-    let inside = qx.max(qy).min(0.0);
-    out + inside - r
-}
-
-fn sd_segment(px: f32, py: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
-    let vx = x2 - x1;
-    let vy = y2 - y1;
-    let wx = px - x1;
-    let wy = py - y1;
-    let len2 = vx * vx + vy * vy;
-    let t = if len2 > 0.0 {
-        ((wx * vx + wy * vy) / len2).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    let dx = px - (x1 + t * vx);
-    let dy = py - (y1 + t * vy);
-    (dx * dx + dy * dy).sqrt()
-}
-
-fn blend_rgb(dst: [f32; 3], src: [u8; 3], alpha: f32) -> [f32; 3] {
-    let a = alpha.clamp(0.0, 1.0);
-    [
-        dst[0] * (1.0 - a) + src[0] as f32 * a,
-        dst[1] * (1.0 - a) + src[1] as f32 * a,
-        dst[2] * (1.0 - a) + src[2] as f32 * a,
-    ]
-}
-
-fn render_folio_icon(bg_css: &str, fg_css: &str, size: u32) -> tauri::image::Image<'static> {
-    let bg = parse_css_color(bg_css).unwrap_or([0xB8, 0x47, 0x1D]);
-    let fg = parse_css_color(fg_css).unwrap_or([0xFA, 0xF9, 0xF5]);
-    let mut rgba = vec![0u8; (size * size * 4) as usize];
-    let scale = 64.0 / size as f32;
-    let stroke_half = 2.05_f32;
-
-    // Normalized 64x64 folded-folio geometry matching favicon.svg
-    let segs: [(f32, f32, f32, f32); 8] = [
-        (36.0, 16.0, 21.0, 16.0),
-        (21.0, 16.0, 18.0, 19.0),
-        (18.0, 19.0, 18.0, 45.0),
-        (18.0, 45.0, 21.0, 48.0),
-        (21.0, 48.0, 43.0, 48.0),
-        (43.0, 48.0, 46.0, 45.0),
-        (46.0, 45.0, 46.0, 26.0),
-        (46.0, 26.0, 36.0, 16.0),
-    ];
-    let inner_segs: [(f32, f32, f32, f32); 4] = [
-        (36.0, 16.0, 36.0, 26.0),
-        (36.0, 26.0, 46.0, 26.0),
-        (25.0, 33.5, 38.5, 33.5),
-        (25.0, 40.5, 33.5, 40.5),
-    ];
-
-    for y in 0..size {
-        for x in 0..size {
-            let px = (x as f32 + 0.5) * scale;
-            let py = (y as f32 + 0.5) * scale;
-
-            let d_outer = sd_rounded_box(px, py, 32.0, 32.0, 30.0, 30.0, 14.0);
-            let outer_cov = (0.7 - d_outer / scale).clamp(0.0, 1.0);
-            if outer_cov <= 0.0 {
-                continue;
-            }
-
-            let mut col = [bg[0] as f32, bg[1] as f32, bg[2] as f32];
-
-            let d_ring = sd_rounded_box(px, py, 32.0, 32.0, 27.0, 27.0, 11.0).abs();
-            let ring_cov = ((0.85 - d_ring) / scale + 0.5).clamp(0.0, 1.0) * 0.22;
-            col = blend_rgb(col, fg, ring_cov);
-
-            let mut min_d = f32::MAX;
-            for &(x1, y1, x2, y2) in segs.iter().chain(inner_segs.iter()) {
-                min_d = min_d.min(sd_segment(px, py, x1, y1, x2, y2));
-            }
-            let glyph_cov = ((stroke_half - min_d) / scale + 0.65).clamp(0.0, 1.0);
-            col = blend_rgb(col, fg, glyph_cov);
-
-            let idx = ((y * size + x) * 4) as usize;
-            rgba[idx] = col[0].round().clamp(0.0, 255.0) as u8;
-            rgba[idx + 1] = col[1].round().clamp(0.0, 255.0) as u8;
-            rgba[idx + 2] = col[2].round().clamp(0.0, 255.0) as u8;
-            rgba[idx + 3] = (outer_cov * 255.0).round().clamp(0.0, 255.0) as u8;
-        }
-    }
-
-    tauri::image::Image::new_owned(rgba, size, size)
-}
-
-fn apply_saved_icon_to_window(win: &tauri::WebviewWindow, app: &AppHandle) {
-    let prefs = load_launcher_prefs(app);
-    let bg = prefs.accent_hex.as_deref().unwrap_or("#B8471D");
-    let fg = prefs.on_accent_hex.as_deref().unwrap_or("#FAF9F5");
-    let _ = win.set_icon(render_folio_icon(bg, fg, 64));
-}
-
-fn apply_theme_icons(app: &AppHandle, bg_css: &str, fg_css: &str) {
-    for label in ["main", "nano", "launcher"] {
-        if let Some(win) = app.get_webview_window(label) {
-            let _ = win.set_icon(render_folio_icon(bg_css, fg_css, 64));
-        }
-    }
-    if let Some(tray) = app.tray_by_id("main-tray") {
-        let _ = tray.set_icon(Some(render_folio_icon(bg_css, fg_css, 32)));
-    }
-}
-
 fn open_or_focus_main_window(app: &AppHandle) {
     if let Some(state) = app.try_state::<AppState>() {
         state.session_started.store(true, Ordering::SeqCst);
@@ -479,7 +339,6 @@ fn open_or_focus_main_window(app: &AppHandle) {
     else {
         return;
     };
-    apply_saved_icon_to_window(&win, app);
 
     let app_clone = app.clone();
     win.on_window_event(move |event| {
@@ -510,7 +369,6 @@ fn open_or_focus_nano_window(app: &AppHandle) {
     else {
         return;
     };
-    apply_saved_icon_to_window(&win, app);
 
     let app_clone = app.clone();
     win.on_window_event(move |event| {
@@ -538,7 +396,6 @@ fn open_or_focus_launcher_window(app: &AppHandle) {
     else {
         return;
     };
-    apply_saved_icon_to_window(&win, app);
 
     let app_clone = app.clone();
     win.on_window_event(move |event| {
@@ -780,25 +637,6 @@ async fn api_launch_session(
         root: root_display,
         root_name,
     })
-}
-
-#[tauri::command]
-fn api_set_theme_accent(app: AppHandle, accent_hex: String, on_accent_hex: String) -> Result<(), String> {
-    if parse_css_color(&accent_hex).is_none() {
-        return Ok(());
-    }
-    let fg = if parse_css_color(&on_accent_hex).is_some() {
-        on_accent_hex.trim().to_string()
-    } else {
-        "#FAF9F5".to_string()
-    };
-    let bg = accent_hex.trim().to_string();
-    let mut prefs = load_launcher_prefs(&app);
-    prefs.accent_hex = Some(bg.clone());
-    prefs.on_accent_hex = Some(fg.clone());
-    save_launcher_prefs(&app, &prefs);
-    apply_theme_icons(&app, &bg, &fg);
-    Ok(())
 }
 
 #[tauri::command]
@@ -1157,9 +995,7 @@ fn main() {
             let quit_item = MenuItem::with_id(app, "quit", "Quit Folio", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show_item, &nano_item, &launcher_item, &hibernate_item, &sep, &quit_item])?;
 
-            let init_bg = prefs.accent_hex.as_deref().unwrap_or("#B8471D");
-            let init_fg = prefs.on_accent_hex.as_deref().unwrap_or("#FAF9F5");
-            let tray_icon = render_folio_icon(init_bg, init_fg, 32);
+            let tray_icon = tauri::include_image!("icons/32x32.png");
             TrayIconBuilder::with_id("main-tray")
                 .icon(tray_icon)
                 .tooltip("Folio — Click to open")
@@ -1215,7 +1051,6 @@ fn main() {
             api_get_launcher_state,
             api_pick_workspace_folder,
             api_launch_session,
-            api_set_theme_accent,
             api_tree,
             api_read_file,
             api_stat_file,

@@ -37,12 +37,8 @@ body {
 }
 
 .launcher-logo {
-  width: 38px;
-  height: 38px;
-  border-radius: 10px;
-  background: var(--panel-accent);
-  color: var(--panel-on-accent, #ffffff);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--panel-on-accent, #ffffff) 22%, transparent);
+  width: 42px;
+  height: 42px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -50,8 +46,9 @@ body {
 }
 
 .launcher-logo svg {
-  width: 20px;
-  height: 20px;
+  width: 42px;
+  height: 42px;
+  display: block;
 }
 
 .launcher-title {
