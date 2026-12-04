@@ -256,6 +256,31 @@
       if (!isDesktopMode()) return Promise.resolve();
       return invokeTauri('api_nano_set_size', { width, height });
     },
+
+    getLauncherState() {
+      if (isDesktopMode()) {
+        return invokeTauri('api_get_launcher_state');
+      }
+      return this.detectServer().then((info) => ({
+        default_root: info?.root || '',
+        recent_workspaces: info?.root ? [info.root] : [],
+        last_mode: 'main',
+      }));
+    },
+
+    pickWorkspaceFolder(initialDir = null) {
+      if (!isDesktopMode()) return Promise.resolve(null);
+      return invokeTauri('api_pick_workspace_folder', { initialDir });
+    },
+
+    async launchSession(rootPath, mode = 'main') {
+      if (isDesktopMode()) {
+        return invokeTauri('api_launch_session', { rootPath, mode });
+      }
+      const res = await this.switchWorkspace(rootPath);
+      window.location.href = mode === 'slip' ? 'nano.html' : 'index.html';
+      return res;
+    },
   };
 
   global.MdApi = MdApi;

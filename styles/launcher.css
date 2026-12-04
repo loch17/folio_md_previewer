@@ -1,0 +1,279 @@
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", system-ui, sans-serif;
+  overflow: hidden;
+  user-select: none;
+}
+
+.launcher-stage {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 22px 24px 18px;
+  gap: 16px;
+}
+
+.launcher-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.launcher-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.launcher-logo {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--accent);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.launcher-logo svg {
+  width: 20px;
+  height: 20px;
+}
+
+.launcher-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--fg);
+}
+
+.launcher-subtitle {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.launcher-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.launcher-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.01em;
+}
+
+.launcher-path-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+#launcher-root-input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-raised, var(--code-bg));
+  color: var(--fg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  outline: none;
+  transition: border-color 0.15s;
+}
+
+#launcher-root-input:focus {
+  border-color: var(--accent);
+}
+
+.launcher-btn {
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-raised, var(--code-bg));
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.launcher-btn:hover {
+  background: var(--hover);
+  border-color: var(--accent);
+}
+
+.launcher-btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+  font-weight: 600;
+  padding: 0 20px;
+}
+
+.launcher-btn-primary:hover {
+  filter: brightness(1.06);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.launcher-btn-primary:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.launcher-status {
+  min-height: 16px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.launcher-status.is-error {
+  color: var(--alert-danger-fg, #b04d43);
+}
+
+.launcher-recent-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.launcher-recent-label {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.launcher-recent-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 54px;
+  overflow: hidden;
+}
+
+.launcher-chip {
+  max-width: 100%;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.launcher-chip:hover {
+  background: var(--hover);
+  color: var(--fg);
+  border-color: var(--accent);
+}
+
+.launcher-mode-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.launcher-mode-card {
+  text-align: left;
+  padding: 12px 13px;
+  border-radius: 10px;
+  border: 1.5px solid var(--border);
+  background: var(--surface-raised, var(--code-bg));
+  color: var(--fg);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+}
+
+.launcher-mode-card:hover {
+  background: var(--hover);
+}
+
+.launcher-mode-card.is-selected {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+.mode-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mode-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+}
+
+.mode-icon svg {
+  width: 17px;
+  height: 17px;
+}
+
+.mode-name {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--fg);
+}
+
+.mode-desc {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.launcher-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.launcher-hint {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.launcher-hint kbd {
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--surface-raised, var(--code-bg));
+  font-family: inherit;
+  font-size: 10.5px;
+}

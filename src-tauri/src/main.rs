@@ -2,7 +2,7 @@
 
 mod workspace;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -21,6 +21,22 @@ struct AppState {
     nano_file: Mutex<Option<String>>,
     hibernate_on_close: AtomicBool,
     allow_exit: AtomicBool,
+    session_started: AtomicBool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+struct LauncherPrefs {
+    last_workspace: Option<String>,
+    #[serde(default)]
+    recent_workspaces: Vec<String>,
+    last_mode: Option<String>,
+}
+
+#[derive(Serialize)]
+struct LauncherStateResponse {
+    default_root: String,
+    recent_workspaces: Vec<String>,
+    last_mode: String,
 }
 
 #[derive(Serialize)]
@@ -68,7 +84,106 @@ struct OpenTargetEvent {
     file: Option<String>,
 }
 
-fn default_workspace_root() -> PathBuf {
+#[derive(Debug, Default, PartialEq, Eq)]
+struct StartupTarget {
+    root: Option<PathBuf>,
+    file: Option<String>,
+    start_in_tray: bool,
+    start_nano: bool,
+    force_launcher: bool,
+    has_explicit_target: bool,
+}
+
+fn prefs_file_path(app: &AppHandle) -> Option<PathBuf> {
+    if let Ok(dir) = app.path().app_config_dir() {
+        return Some(dir.join("prefs.json"));
+    }
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .map(|d| d.join("Folio").join("prefs.json"))
+}
+
+fn same_dir_path(a: &str, b: &str) -> bool {
+    #[cfg(windows)]
+    {
+        a.eq_ignore_ascii_case(b)
+    }
+    #[cfg(not(windows))]
+    {
+        a == b
+    }
+}
+
+fn load_launcher_prefs(app: &AppHandle) -> LauncherPrefs {
+    let Some(path) = prefs_file_path(app) else {
+        return LauncherPrefs::default();
+    };
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return LauncherPrefs::default();
+    };
+    let mut prefs: LauncherPrefs = serde_json::from_str(&raw).unwrap_or_default();
+    prefs.recent_workspaces.retain(|p| Path::new(p).is_dir());
+    if let Some(ref last) = prefs.last_workspace {
+        if !Path::new(last).is_dir() {
+            prefs.last_workspace = None;
+        }
+    }
+    prefs
+}
+
+fn save_launcher_prefs(app: &AppHandle, prefs: &LauncherPrefs) {
+    let Some(path) = prefs_file_path(app) else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(prefs) {
+        let _ = std::fs::write(&path, json);
+    }
+}
+
+fn record_workspace_pref(app: &AppHandle, root: &Path, mode: Option<&str>) -> LauncherPrefs {
+    let mut prefs = load_launcher_prefs(app);
+    let canon = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let norm = display_path(&canon);
+
+    let mut recents = vec![norm.clone()];
+    for item in prefs.recent_workspaces.drain(..) {
+        if !same_dir_path(&item, &norm) && Path::new(&item).is_dir() {
+            recents.push(item);
+        }
+        if recents.len() >= 8 {
+            break;
+        }
+    }
+    prefs.last_workspace = Some(norm);
+    prefs.recent_workspaces = recents;
+    if let Some(m) = mode {
+        prefs.last_mode = Some(if m == "slip" { "slip".to_string() } else { "main".to_string() });
+    }
+    save_launcher_prefs(app, &prefs);
+    prefs
+}
+
+fn fallback_workspace_root(app: Option<&AppHandle>) -> PathBuf {
+    if let Some(handle) = app {
+        if let Ok(docs) = handle.path().document_dir() {
+            if docs.is_dir() {
+                return docs;
+            }
+        }
+    }
+    if let Ok(user_prof) = std::env::var("USERPROFILE") {
+        let docs = PathBuf::from(&user_prof).join("Documents");
+        if docs.is_dir() {
+            return docs;
+        }
+        let prof = PathBuf::from(user_prof);
+        if prof.is_dir() {
+            return prof;
+        }
+    }
     if let Ok(exe) = std::env::current_exe() {
         let mut cur = exe.parent();
         for _ in 0..5 {
@@ -82,39 +197,74 @@ fn default_workspace_root() -> PathBuf {
             }
         }
     }
-    let known = PathBuf::from(r"E:\EdgeAI_Learning");
-    if known.join("outline.md").is_file() {
-        return known;
-    }
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
-fn resolve_startup_target<I, S>(args: I) -> (Option<PathBuf>, Option<String>, bool, bool)
+fn default_workspace_for_prefs(app: &AppHandle, prefs: &LauncherPrefs) -> PathBuf {
+    if let Some(ref last) = prefs.last_workspace {
+        let p = PathBuf::from(last);
+        if p.is_dir() {
+            return p;
+        }
+    }
+    for recent in &prefs.recent_workspaces {
+        let p = PathBuf::from(recent);
+        if p.is_dir() {
+            return p;
+        }
+    }
+    fallback_workspace_root(Some(app))
+}
+
+fn resolve_startup_target<I, S>(args: I) -> StartupTarget
 where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
-    let mut start_in_tray = false;
-    let mut start_nano = false;
-    let mut picked_root: Option<PathBuf> = None;
-    let mut picked_file: Option<String> = None;
+    let mut out = StartupTarget::default();
+    let mut iter = args.into_iter();
 
-    for raw in args {
+    while let Some(raw) = iter.next() {
         let s = raw.as_ref().trim();
         if s.is_empty() {
             continue;
         }
         if s == "--tray" || s == "--minimized" {
-            start_in_tray = true;
+            out.start_in_tray = true;
             continue;
         }
         if s == "--slip" || s == "--nano" {
-            start_nano = true;
+            out.start_nano = true;
+            continue;
+        }
+        if s == "--launcher" {
+            out.force_launcher = true;
+            continue;
+        }
+        if s == "--root" || s == "--workspace" {
+            if let Some(next_raw) = iter.next() {
+                let candidate = PathBuf::from(next_raw.as_ref().trim());
+                if candidate.is_dir() {
+                    let canon = std::fs::canonicalize(&candidate).unwrap_or(candidate);
+                    out.root = Some(canon);
+                    out.has_explicit_target = true;
+                }
+            }
+            continue;
+        }
+        if let Some(rest) = s.strip_prefix("--root=").or_else(|| s.strip_prefix("--workspace=")) {
+            let candidate = PathBuf::from(rest.trim());
+            if candidate.is_dir() {
+                let canon = std::fs::canonicalize(&candidate).unwrap_or(candidate);
+                out.root = Some(canon);
+                out.has_explicit_target = true;
+            }
             continue;
         }
         if s.starts_with('-') {
             continue;
         }
+
         let candidate = PathBuf::from(s);
         if candidate.is_file() {
             if let Some(parent) = candidate.parent() {
@@ -122,18 +272,20 @@ where
                 let rel = to_posix_rel(&canon_root, &candidate).ok().or_else(|| {
                     candidate.file_name().map(|f| f.to_string_lossy().into_owned())
                 });
-                picked_root = Some(canon_root);
-                picked_file = rel;
+                out.root = Some(canon_root);
+                out.file = rel;
+                out.has_explicit_target = true;
                 break;
             }
         } else if candidate.is_dir() {
             let canon_root = std::fs::canonicalize(&candidate).unwrap_or(candidate);
-            picked_root = Some(canon_root);
+            out.root = Some(canon_root);
+            out.has_explicit_target = true;
             break;
         }
     }
 
-    (picked_root, picked_file, start_in_tray, start_nano)
+    out
 }
 
 #[cfg(windows)]
@@ -168,6 +320,9 @@ fn schedule_dormant_trim(app: AppHandle) {
 }
 
 fn open_or_focus_main_window(app: &AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        state.session_started.store(true, Ordering::SeqCst);
+    }
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.unminimize();
         let _ = win.show();
@@ -179,7 +334,7 @@ fn open_or_focus_main_window(app: &AppHandle) {
         .title("Folio")
         .inner_size(1280.0, 820.0)
         .min_inner_size(860.0, 560.0)
-        .center()
+        .maximized(true)
         .build()
     else {
         return;
@@ -194,6 +349,9 @@ fn open_or_focus_main_window(app: &AppHandle) {
 }
 
 fn open_or_focus_nano_window(app: &AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        state.session_started.store(true, Ordering::SeqCst);
+    }
     if let Some(win) = app.get_webview_window("nano") {
         let _ = win.unminimize();
         let _ = win.show();
@@ -220,8 +378,45 @@ fn open_or_focus_nano_window(app: &AppHandle) {
     });
 }
 
+fn open_or_focus_launcher_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("launcher") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        return;
+    }
+
+    let Ok(win) = WebviewWindowBuilder::new(app, "launcher", WebviewUrl::App("launcher.html".into()))
+        .title("Folio — Workspace Launcher")
+        .inner_size(560.0, 440.0)
+        .min_inner_size(460.0, 380.0)
+        .center()
+        .resizable(true)
+        .build()
+    else {
+        return;
+    };
+
+    let app_clone = app.clone();
+    win.on_window_event(move |event| {
+        if let WindowEvent::Destroyed = event {
+            if let Some(state) = app_clone.try_state::<AppState>() {
+                let launched = state.session_started.load(Ordering::SeqCst);
+                let any_open = app_clone.get_webview_window("main").is_some()
+                    || app_clone.get_webview_window("nano").is_some();
+                if !launched && !any_open {
+                    state.allow_exit.store(true, Ordering::SeqCst);
+                    app_clone.exit(0);
+                    return;
+                }
+            }
+            schedule_dormant_trim(app_clone.clone());
+        }
+    });
+}
+
 fn close_all_windows_to_hibernate(app: &AppHandle) {
-    for label in ["main", "nano"] {
+    for label in ["main", "nano", "launcher"] {
         if let Some(win) = app.get_webview_window(label) {
             let _ = win.close();
         }
@@ -258,7 +453,11 @@ fn api_nano_info(state: State<'_, AppState>) -> Result<NanoInfoResponse, String>
 }
 
 #[tauri::command]
-fn api_switch_workspace(state: State<'_, AppState>, root_path: String) -> Result<WorkspaceResponse, String> {
+fn api_switch_workspace(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    root_path: String,
+) -> Result<WorkspaceResponse, String> {
     let trimmed = root_path.trim();
     if trimmed.is_empty() {
         return Err(ApiError::bad_request("Workspace path cannot be empty").into());
@@ -275,9 +474,168 @@ fn api_switch_workspace(state: State<'_, AppState>, root_path: String) -> Result
     if let Ok(mut init_guard) = state.initial_file.lock() {
         *init_guard = None;
     }
+    if let Ok(mut nano_guard) = state.nano_file.lock() {
+        *nano_guard = None;
+    }
+    record_workspace_pref(&app, &canon, None);
     Ok(WorkspaceResponse {
         root: display_path(&canon),
         root_name: root_name_of(&canon),
+    })
+}
+
+#[tauri::command]
+fn api_get_launcher_state(app: AppHandle, state: State<'_, AppState>) -> Result<LauncherStateResponse, String> {
+    let prefs = load_launcher_prefs(&app);
+    let default_root = if let Some(ref last) = prefs.last_workspace {
+        PathBuf::from(last)
+    } else if let Ok(guard) = state.root.lock() {
+        if guard.is_dir() {
+            guard.clone()
+        } else {
+            default_workspace_for_prefs(&app, &prefs)
+        }
+    } else {
+        default_workspace_for_prefs(&app, &prefs)
+    };
+    let last_mode = if prefs.last_mode.as_deref() == Some("slip") {
+        "slip".to_string()
+    } else {
+        "main".to_string()
+    };
+    Ok(LauncherStateResponse {
+        default_root: display_path(&default_root),
+        recent_workspaces: prefs.recent_workspaces,
+        last_mode,
+    })
+}
+
+#[tauri::command]
+async fn api_pick_workspace_folder(initial_dir: Option<String>) -> Result<Option<String>, String> {
+    #[cfg(windows)]
+    {
+        let init_val = initial_dir.unwrap_or_default();
+        let res = tauri::async_runtime::spawn_blocking(move || -> Result<Option<String>, String> {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let script = r#"
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Windows.Forms
+$dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+$dlg.Description = 'Select Folio Workspace Folder'
+$dlg.UseDescriptionForTitle = $true
+$dlg.ShowNewFolderButton = $true
+$init = $env:FOLIO_PICKER_INIT
+if ($init -and (Test-Path -LiteralPath $init -PathType Container)) { $dlg.SelectedPath = $init }
+$owner = New-Object System.Windows.Forms.Form
+$owner.TopMost = $true
+if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) {
+  [Console]::Out.Write($dlg.SelectedPath)
+}
+"#;
+            let output = std::process::Command::new("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", script])
+                .env("FOLIO_PICKER_INIT", &init_val)
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map_err(|e| ApiError::internal(e.to_string()).to_json_string())?;
+            if !output.status.success() {
+                return Ok(None);
+            }
+            let picked = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if picked.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(picked))
+            }
+        })
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()).to_json_string())??;
+        return Ok(res);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = initial_dir;
+        Ok(None)
+    }
+}
+
+#[tauri::command]
+async fn api_launch_session(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    root_path: String,
+    mode: String,
+) -> Result<WorkspaceResponse, String> {
+    let trimmed = root_path.trim();
+    if trimmed.is_empty() {
+        return Err(ApiError::bad_request("Workspace folder cannot be empty").into());
+    }
+    let candidate = PathBuf::from(trimmed);
+    if !candidate.is_dir() {
+        return Err(ApiError::bad_request(format!("Directory does not exist: {trimmed}")).into());
+    }
+    let canon = std::fs::canonicalize(&candidate).map_err(|e| ApiError::internal(e.to_string()).to_json_string())?;
+    let root_changed = {
+        let mut guard = state.root.lock().map_err(|e| ApiError::internal(e.to_string()).to_json_string())?;
+        let changed = *guard != canon;
+        *guard = canon.clone();
+        changed
+    };
+    if root_changed {
+        if let Ok(mut g) = state.initial_file.lock() {
+            *g = None;
+        }
+        if let Ok(mut g) = state.nano_file.lock() {
+            *g = None;
+        }
+    }
+    let mode_norm = if mode.trim().eq_ignore_ascii_case("slip") {
+        "slip"
+    } else {
+        "main"
+    };
+    state.session_started.store(true, Ordering::SeqCst);
+    record_workspace_pref(&app, &canon, Some(mode_norm));
+
+    let root_display = display_path(&canon);
+    let root_name = root_name_of(&canon);
+    let root_ev = root_display.clone();
+    let app_for_main = app.clone();
+    let launch_slip = mode_norm == "slip";
+
+    let _ = app.run_on_main_thread(move || {
+        if launch_slip {
+            if let Some(win) = app_for_main.get_webview_window("nano") {
+                let _ = win.emit(
+                    "nano-open-target",
+                    OpenTargetEvent {
+                        root: root_ev,
+                        file: None,
+                    },
+                );
+            }
+            open_or_focus_nano_window(&app_for_main);
+        } else {
+            if let Some(win) = app_for_main.get_webview_window("main") {
+                let _ = win.emit(
+                    "desktop-open-target",
+                    OpenTargetEvent {
+                        root: root_ev,
+                        file: None,
+                    },
+                );
+            }
+            open_or_focus_main_window(&app_for_main);
+        }
+        if let Some(lw) = app_for_main.get_webview_window("launcher") {
+            let _ = lw.close();
+        }
+    });
+
+    Ok(WorkspaceResponse {
+        root: root_display,
+        root_name,
     })
 }
 
@@ -505,14 +863,17 @@ fn extract_query_param(query: &str, key: &str) -> Option<String> {
 }
 
 fn main() {
-    let (arg_root, arg_file, start_in_tray, start_nano) = resolve_startup_target(std::env::args().skip(1));
-    let initial_root = arg_root.unwrap_or_else(default_workspace_root);
+    let startup = resolve_startup_target(std::env::args().skip(1));
+    let initial_root = startup
+        .root
+        .clone()
+        .unwrap_or_else(|| fallback_workspace_root(None));
     let initial_root_canon = std::fs::canonicalize(&initial_root).unwrap_or(initial_root);
 
-    let (main_init_file, nano_init_file) = if start_nano {
-        (None, arg_file)
+    let (main_init_file, nano_init_file) = if startup.start_nano {
+        (None, startup.file.clone())
     } else {
-        (arg_file, None)
+        (startup.file.clone(), None)
     };
 
     let app_state = AppState {
@@ -521,23 +882,28 @@ fn main() {
         nano_file: Mutex::new(nano_init_file),
         hibernate_on_close: AtomicBool::new(true),
         allow_exit: AtomicBool::new(false),
+        session_started: AtomicBool::new(
+            startup.start_in_tray || startup.start_nano || startup.has_explicit_target,
+        ),
     };
 
+    let startup_for_setup = startup;
     let app = tauri::Builder::default()
         .manage(app_state)
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            let (new_root, new_file, wants_tray, wants_nano) = resolve_startup_target(argv.iter().skip(1));
+            let next = resolve_startup_target(argv.iter().skip(1));
             if let Some(state) = app.try_state::<AppState>() {
-                if let Some(ref r) = new_root {
+                if let Some(ref r) = next.root {
                     if let Ok(mut guard) = state.root.lock() {
                         *guard = r.clone();
                     }
+                    record_workspace_pref(app, r, None);
                 }
                 let root_now = state.root.lock().map(|g| display_path(&g)).unwrap_or_default();
-                if wants_nano {
-                    if new_file.is_some() {
+                if next.start_nano {
+                    if next.file.is_some() {
                         if let Ok(mut guard) = state.nano_file.lock() {
-                            *guard = new_file.clone();
+                            *guard = next.file.clone();
                         }
                     }
                     if let Some(win) = app.get_webview_window("nano") {
@@ -545,14 +911,14 @@ fn main() {
                             "nano-open-target",
                             OpenTargetEvent {
                                 root: root_now,
-                                file: new_file,
+                                file: next.file,
                             },
                         );
                     }
-                } else {
-                    if new_file.is_some() {
+                } else if next.has_explicit_target {
+                    if next.file.is_some() {
                         if let Ok(mut guard) = state.initial_file.lock() {
-                            *guard = new_file.clone();
+                            *guard = next.file.clone();
                         }
                     }
                     if let Some(win) = app.get_webview_window("main") {
@@ -560,17 +926,23 @@ fn main() {
                             "desktop-open-target",
                             OpenTargetEvent {
                                 root: root_now,
-                                file: new_file,
+                                file: next.file,
                             },
                         );
                     }
                 }
             }
-            if !wants_tray {
-                if wants_nano {
+            if !next.start_in_tray {
+                if next.force_launcher {
+                    open_or_focus_launcher_window(app);
+                } else if next.start_nano {
+                    open_or_focus_nano_window(app);
+                } else if next.has_explicit_target || app.get_webview_window("main").is_some() {
+                    open_or_focus_main_window(app);
+                } else if app.get_webview_window("nano").is_some() {
                     open_or_focus_nano_window(app);
                 } else {
-                    open_or_focus_main_window(app);
+                    open_or_focus_launcher_window(app);
                 }
             }
         }))
@@ -602,12 +974,26 @@ fn main() {
             })
         })
         .setup(move |app| {
+            let prefs = load_launcher_prefs(app.handle());
+            let resolved_root = if let Some(ref explicit_root) = startup_for_setup.root {
+                record_workspace_pref(app.handle(), explicit_root, None);
+                explicit_root.clone()
+            } else {
+                default_workspace_for_prefs(app.handle(), &prefs)
+            };
+            if let Some(state) = app.try_state::<AppState>() {
+                if let Ok(mut guard) = state.root.lock() {
+                    *guard = resolved_root;
+                }
+            }
+
             let show_item = MenuItem::with_id(app, "show", "Open Folio", true, None::<&str>)?;
             let nano_item = MenuItem::with_id(app, "nano", "Open Slip", true, None::<&str>)?;
+            let launcher_item = MenuItem::with_id(app, "launcher", "Switch Workspace…", true, None::<&str>)?;
             let hibernate_item = MenuItem::with_id(app, "hibernate", "Hibernate All (Free Memory)", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit Folio", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show_item, &nano_item, &hibernate_item, &sep, &quit_item])?;
+            let menu = Menu::with_items(app, &[&show_item, &nano_item, &launcher_item, &hibernate_item, &sep, &quit_item])?;
 
             let tray_icon = tauri::include_image!("icons/32x32.png");
             TrayIconBuilder::with_id("main-tray")
@@ -622,12 +1008,20 @@ fn main() {
                         ..
                     } = event
                     {
-                        open_or_focus_main_window(tray.app_handle());
+                        let handle = tray.app_handle();
+                        if handle.get_webview_window("main").is_some() {
+                            open_or_focus_main_window(handle);
+                        } else if handle.get_webview_window("nano").is_some() {
+                            open_or_focus_nano_window(handle);
+                        } else {
+                            open_or_focus_launcher_window(handle);
+                        }
                     }
                 })
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => open_or_focus_main_window(app),
                     "nano" => open_or_focus_nano_window(app),
+                    "launcher" => open_or_focus_launcher_window(app),
                     "hibernate" => close_all_windows_to_hibernate(app),
                     "quit" => {
                         if let Some(state) = app.try_state::<AppState>() {
@@ -639,12 +1033,14 @@ fn main() {
                 })
                 .build(app)?;
 
-            if start_in_tray {
+            if startup_for_setup.start_in_tray {
                 trim_working_set();
-            } else if start_nano {
+            } else if startup_for_setup.start_nano && !startup_for_setup.force_launcher {
                 open_or_focus_nano_window(app.handle());
-            } else {
+            } else if startup_for_setup.has_explicit_target && !startup_for_setup.force_launcher {
                 open_or_focus_main_window(app.handle());
+            } else {
+                open_or_focus_launcher_window(app.handle());
             }
             Ok(())
         })
@@ -652,6 +1048,9 @@ fn main() {
             api_info,
             api_nano_info,
             api_switch_workspace,
+            api_get_launcher_state,
+            api_pick_workspace_folder,
+            api_launch_session,
             api_tree,
             api_read_file,
             api_stat_file,
@@ -670,7 +1069,7 @@ fn main() {
             api_nano_set_size,
         ])
         .build(tauri::generate_context!())
-        .expect("error while building Markdown Work desktop application");
+        .expect("error while building Folio desktop application");
 
     app.run(|app_handle, event| {
         if let RunEvent::ExitRequested { api, .. } = event {
@@ -681,4 +1080,38 @@ fn main() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_startup_target;
+
+    #[test]
+    fn startup_no_args_prefers_launcher() {
+        let parsed = resolve_startup_target(std::iter::empty::<&str>());
+        assert!(!parsed.start_in_tray);
+        assert!(!parsed.start_nano);
+        assert!(!parsed.has_explicit_target);
+        assert!(parsed.root.is_none());
+    }
+
+    #[test]
+    fn startup_root_flag_sets_explicit_target() {
+        let dir = std::env::temp_dir();
+        let dir_str = dir.to_string_lossy().into_owned();
+        let parsed = resolve_startup_target(["--root", &dir_str]);
+        assert!(parsed.has_explicit_target);
+        assert!(parsed.root.is_some());
+        assert!(!parsed.start_nano);
+    }
+
+    #[test]
+    fn startup_slip_and_tray_flags_parse() {
+        let slip = resolve_startup_target(["--slip"]);
+        assert!(slip.start_nano);
+        assert!(!slip.start_in_tray);
+
+        let tray = resolve_startup_target(["--tray"]);
+        assert!(tray.start_in_tray);
+    }
 }
