@@ -1,24 +1,31 @@
+use std::env;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 fn copy_dir_recursive(src: &Path, dst: &Path) -> io::Result<()> {
+    println!("cargo:rerun-if-changed={}", src.display());
     fs::create_dir_all(dst)?;
     for entry in fs::read_dir(src)? {
         let entry = entry?;
         let file_type = entry.file_type()?;
+        let src_path = entry.path();
         let dst_path = dst.join(entry.file_name());
         if file_type.is_dir() {
-            copy_dir_recursive(&entry.path(), &dst_path)?;
+            copy_dir_recursive(&src_path, &dst_path)?;
         } else if file_type.is_file() {
-            fs::copy(entry.path(), &dst_path)?;
+            println!("cargo:rerun-if-changed={}", src_path.display());
+            fs::copy(&src_path, &dst_path)?;
         }
     }
     Ok(())
 }
 
 fn sync_frontend_dist() -> io::Result<()> {
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // Use runtime CARGO_MANIFEST_DIR (not env!()) so moving the repo with a shared target cache never syncs a stale path.
+    let manifest_dir = PathBuf::from(
+        env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR must be set at build-script runtime"),
+    );
     let project_root = manifest_dir.parent().expect("src-tauri must sit inside project root");
     let dist_dir = manifest_dir.join("dist");
 
@@ -37,7 +44,6 @@ fn sync_frontend_dist() -> io::Result<()> {
 
     for dir in ["js", "styles", "vendor"] {
         let src = project_root.join(dir);
-        println!("cargo:rerun-if-changed={}", src.display());
         if src.is_dir() {
             copy_dir_recursive(&src, &dist_dir.join(dir))?;
         }
