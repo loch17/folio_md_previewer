@@ -8,7 +8,7 @@
   const $ = (id) => document.getElementById(id);
 
   const state = {
-    mode: 'main', // 'main' | 'slip'
+    mode: 'main', // 'main' | 'slip' (always defaults to 'main' Workbench)
     recent: [],
     launching: false,
   };
@@ -25,6 +25,7 @@
       // ignore
     }
     document.body.setAttribute('data-global-theme', globalTheme);
+    global.MdApi?.syncThemeBranding?.(document.body);
   }
 
   function setStatus(msg = '', isError = false) {
@@ -41,10 +42,6 @@
       card.classList.toggle('is-selected', selected);
       card.setAttribute('aria-checked', selected ? 'true' : 'false');
     });
-    const startBtn = $('btn-launcher-start');
-    if (startBtn) {
-      startBtn.textContent = state.mode === 'slip' ? 'Open Slip' : 'Open Folio';
-    }
   }
 
   function renderRecentList(list) {
@@ -94,7 +91,7 @@
 
     state.launching = true;
     if (startBtn) startBtn.disabled = true;
-    setStatus(state.mode === 'slip' ? 'Opening Folio Slip…' : 'Opening Folio…');
+    setStatus(state.mode === 'slip' ? 'Unfolding Folio Slip…' : 'Unfolding Folio…');
 
     try {
       await global.MdApi.launchSession(rootPath, state.mode);
@@ -122,6 +119,7 @@
 
   async function init() {
     syncThemeFromStorage();
+    setMode('main');
 
     try {
       const info = await global.MdApi.getLauncherState();
@@ -130,11 +128,6 @@
         input.value = info.default_root;
         input.select();
       }
-      if (info?.last_mode === 'slip' || info?.last_mode === 'main') {
-        setMode(info.last_mode);
-      } else {
-        setMode('main');
-      }
       renderRecentList(info?.recent_workspaces || []);
     } catch (err) {
       setStatus(err?.message || 'Failed to load previous workspace.', true);
@@ -142,15 +135,15 @@
 
     document.querySelectorAll('[data-launch-mode]').forEach((card) => {
       card.addEventListener('click', () => setMode(card.dataset.launchMode));
-      card.addEventListener('dblclick', () => {
-        setMode(card.dataset.launchMode);
-        launch();
-      });
     });
 
     $('btn-launcher-browse')?.addEventListener('click', browseFolder);
     $('btn-launcher-start')?.addEventListener('click', launch);
     $('launcher-root-input')?.addEventListener('input', () => setStatus(''));
+
+    window.addEventListener('storage', (e) => {
+      if (e.key === LS_THEMES) syncThemeFromStorage();
+    });
 
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && document.activeElement?.id !== 'btn-launcher-browse') {

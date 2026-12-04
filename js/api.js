@@ -281,6 +281,28 @@
       window.location.href = mode === 'slip' ? 'nano.html' : 'index.html';
       return res;
     },
+
+    syncThemeBranding(rootEl = document.body) {
+      if (!rootEl || typeof getComputedStyle !== 'function') return;
+      const cs = getComputedStyle(rootEl);
+      const accent = cs.getPropertyValue('--panel-accent').trim() || '#B8471D';
+      const onAccent = cs.getPropertyValue('--panel-on-accent').trim() || '#FAF9F5';
+      const svg =
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">` +
+        `<rect x="2" y="2" width="60" height="60" rx="14" fill="${accent}"/>` +
+        `<rect x="5" y="5" width="54" height="54" rx="11" fill="none" stroke="${onAccent}" stroke-opacity="0.22" stroke-width="1.5"/>` +
+        `<g fill="none" stroke="${onAccent}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">` +
+        `<path d="M36 16H22a4 4 0 0 0-4 4v24a4 4 0 0 0 4 4h20a4 4 0 0 0 4-4V26z"/>` +
+        `<path d="M36 16v10h10"/>` +
+        `<line x1="25" y1="33" x2="38" y2="33"/>` +
+        `<line x1="25" y1="40" x2="33" y2="40"/>` +
+        `</g></svg>`;
+      const link = document.querySelector('link[rel="icon"]');
+      if (link) link.href = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+      if (isDesktopMode()) {
+        invokeTauri('api_set_theme_accent', { accentHex: accent, onAccentHex: onAccent }).catch(() => {});
+      }
+    },
   };
 
   global.MdApi = MdApi;
