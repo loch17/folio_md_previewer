@@ -43,6 +43,10 @@ fn sync_frontend_dist() -> io::Result<()> {
         }
     }
 
+    for icon_file in ["icons/icon.ico", "icons/32x32.png", "icons/128x128.png"] {
+        println!("cargo:rerun-if-changed={}", manifest_dir.join(icon_file).display());
+    }
+
     Ok(())
 }
 
