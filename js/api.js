@@ -358,13 +358,14 @@
       });
     },
 
-    gitSetupWorkspace(targetDir = '', repoUrl = '', switchWorkspace = true, seedReadme = true) {
+    gitSetupWorkspace(targetDir = '', repoUrl = '', switchWorkspace = true, seedReadme = true, convertObjectFormat = false) {
       if (isDesktopMode()) {
         return invokeTauri('api_git_setup_workspace', {
           targetDir: targetDir || '',
           repoUrl,
           switchWorkspace,
           seedReadme,
+          convertObjectFormat: Boolean(convertObjectFormat),
         });
       }
       return requestJson('/api/git/setup', {
@@ -374,6 +375,7 @@
           repo_url: repoUrl,
           switch_workspace: switchWorkspace,
           seed_readme: seedReadme,
+          convert_object_format: Boolean(convertObjectFormat),
         }),
       });
     },

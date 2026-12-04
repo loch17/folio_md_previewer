@@ -220,6 +220,15 @@ class GitCommandError(RuntimeError):
     """Raised when a Git subprocess fails with a user-actionable error."""
 
 
+class GitHashMismatchError(GitCommandError):
+    """Raised when local and remote Git repositories use different hash object formats."""
+
+    def __init__(self, local_fmt: str, remote_fmt: str, message: str) -> None:
+        super().__init__(message)
+        self.local_object_format = local_fmt
+        self.remote_object_format = remote_fmt
+
+
 def _git_subprocess_env(cwd: Path) -> dict[str, str]:
     """Build subprocess environment for git, fixing Windows OpenSSH lookup when HOME is customized."""
     env = os.environ.copy()
@@ -509,17 +518,21 @@ def git_set_remote_workspace(root: Path, url: str, init_if_needed: bool = True) 
     if shutil.which("git") is None:
         raise GitCommandError("git executable not found in PATH")
     status = get_git_status(root)
+    remote_branch, remote_fmt = _detect_remote_repo_info(clean_url, root)
     if not status.get("is_repo"):
         if not init_if_needed:
             raise ValueError("Current workspace is not a Git repository")
-        init_proc = _run_git(root, ["init", "-b", "main"], timeout=15)
-        if init_proc.returncode != 0:
-            init_proc = _run_git(root, ["init"], timeout=15)
-        if init_proc.returncode != 0:
-            raise GitCommandError(_format_git_output(init_proc) or "git init failed")
+        _init_repo_with_format(root, remote_branch, remote_fmt)
         repo_root = root.resolve()
     else:
         repo_root = Path(status["repo_root"])
+        local_fmt = get_local_object_format(repo_root)
+        if local_fmt and remote_fmt and local_fmt != remote_fmt:
+            raise GitHashMismatchError(
+                local_fmt,
+                remote_fmt,
+                f'Object format mismatch: local repository uses {local_fmt}, while remote "{clean_url}" uses {remote_fmt}.',
+            )
 
     check_origin = _run_git(repo_root, ["remote", "get-url", "origin"], timeout=10)
     rem_args = ["remote", "set-url", "origin", clean_url] if check_origin.returncode == 0 else ["remote", "add", "origin", clean_url]
@@ -697,14 +710,125 @@ def _seed_readme_if_empty(target_dir: Path, title: str) -> bool:
     return True
 
 
-def _detect_remote_default_branch(repo_url: str, cwd: Path) -> str:
-    proc = _run_git(cwd, ["ls-remote", "--symref", repo_url, "HEAD"], timeout=20)
+def get_local_object_format(repo_root: Path) -> str | None:
+    proc = _run_git(repo_root, ["rev-parse", "--show-object-format"], timeout=10)
+    if proc.returncode != 0:
+        return None
+    fmt = proc.stdout.strip().lower()
+    return fmt if fmt in ("sha1", "sha256") else None
+
+
+def _detect_remote_repo_info(repo_url: str, cwd: Path) -> tuple[str, str | None]:
+    env = _git_subprocess_env(cwd)
+    env["GIT_TRACE_PACKET"] = "1"
+    proc = _run_git(cwd, ["ls-remote", "--symref", repo_url, "HEAD"], timeout=20, env=env)
+    branch = "main"
+    obj_fmt: str | None = None
     if proc.returncode == 0:
         for line in proc.stdout.splitlines():
-            m = re.match(r"^ref:\s+refs/heads/(\S+)\s+HEAD$", line.strip())
+            t = line.strip()
+            m = re.match(r"^ref:\s+refs/heads/(\S+)\s+HEAD$", t)
             if m:
-                return m.group(1)
-    return "main"
+                branch = m.group(1)
+            elif t:
+                oid = t.split()[0]
+                if len(oid) == 64 and re.fullmatch(r"[0-9a-fA-F]{64}", oid):
+                    obj_fmt = "sha256"
+                elif len(oid) == 40 and re.fullmatch(r"[0-9a-fA-F]{40}", oid) and obj_fmt is None:
+                    obj_fmt = "sha1"
+        if obj_fmt is None:
+            if "object-format=sha256" in proc.stderr:
+                obj_fmt = "sha256"
+            elif "ls-remote<" in proc.stderr:
+                obj_fmt = "sha1"
+    return branch, obj_fmt
+
+
+def _init_repo_with_format(dir_path: Path, branch: str, object_format: str | None) -> str:
+    args = ["init"]
+    if object_format in ("sha1", "sha256"):
+        args.extend(["--object-format", object_format])
+    proc = _run_git(dir_path, [*args, "-b", branch], timeout=15)
+    if proc.returncode != 0:
+        proc = _run_git(dir_path, args, timeout=15)
+    if proc.returncode != 0:
+        raise GitCommandError(_format_git_output(proc) or "git init failed")
+    return _format_git_output(proc)
+
+
+def convert_repo_object_format(repo_root: Path, target_format: str) -> str:
+    if target_format not in ("sha1", "sha256"):
+        raise ValueError("Unsupported Git object format")
+    cmd_env = _git_subprocess_env(repo_root)
+    current_fmt = get_local_object_format(repo_root)
+    if current_fmt == target_format:
+        return ""
+    git_dir = repo_root / ".git"
+    if not git_dir.is_dir():
+        raise GitCommandError("Only standalone .git directory repositories can be converted automatically.")
+
+    sym = _run_git(repo_root, ["symbolic-ref", "--short", "HEAD"], timeout=10, env=cmd_env)
+    branch = sym.stdout.strip() if sym.returncode == 0 and sym.stdout.strip() else "main"
+    has_commits = _run_git(repo_root, ["rev-parse", "--verify", "HEAD"], timeout=10, env=cmd_env).returncode == 0
+    un_proc = _run_git(repo_root, ["config", "--local", "--get", "user.name"], timeout=10, env=cmd_env)
+    ue_proc = _run_git(repo_root, ["config", "--local", "--get", "user.email"], timeout=10, env=cmd_env)
+    user_name = un_proc.stdout.strip() if un_proc.returncode == 0 else ""
+    user_email = ue_proc.stdout.strip() if ue_proc.returncode == 0 else ""
+
+    backup_dir = repo_root / f".git.folio-bak-{int(datetime.now().timestamp() * 1000)}"
+    git_dir.rename(backup_dir)
+
+    def rollback() -> None:
+        if git_dir.exists():
+            shutil.rmtree(git_dir, ignore_errors=True)
+        if backup_dir.exists():
+            backup_dir.rename(git_dir)
+
+    try:
+        _init_repo_with_format(repo_root, branch, target_format)
+        if user_name:
+            _run_git(repo_root, ["config", "user.name", user_name], timeout=10, env=cmd_env)
+        if user_email:
+            _run_git(repo_root, ["config", "user.email", user_email], timeout=10, env=cmd_env)
+
+        if has_commits:
+            exp = subprocess.run(
+                ["git", "-c", "core.quotepath=false", "--git-dir", str(backup_dir), "fast-export", "--all", "--signed-tags=strip"],
+                cwd=str(repo_root),
+                capture_output=True,
+                timeout=120,
+                env=cmd_env,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            if exp.returncode != 0:
+                raise GitCommandError(exp.stderr.decode("utf-8", "replace").strip() or "git fast-export failed")
+            imp = subprocess.run(
+                ["git", "-c", "core.quotepath=false", "fast-import", "--quiet"],
+                cwd=str(repo_root),
+                input=exp.stdout,
+                capture_output=True,
+                timeout=120,
+                env=cmd_env,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            if imp.returncode != 0:
+                raise GitCommandError(imp.stderr.decode("utf-8", "replace").strip() or "git fast-import failed")
+
+            if _run_git(repo_root, ["rev-parse", "--verify", "HEAD"], timeout=10, env=cmd_env).returncode != 0:
+                refs_proc = _run_git(repo_root, ["for-each-ref", "--format=%(refname)", "refs/heads"], timeout=10, env=cmd_env)
+                first_ref = next((ln.strip() for ln in refs_proc.stdout.splitlines() if ln.strip()), "")
+                if first_ref:
+                    _run_git(repo_root, ["symbolic-ref", "HEAD", first_ref], timeout=10, env=cmd_env)
+            _run_git(repo_root, ["reset", "--mixed", "HEAD"], timeout=30, env=cmd_env)
+
+        if get_local_object_format(repo_root) != target_format:
+            raise GitCommandError(f"Converted repository did not match expected format {target_format}")
+    except Exception:
+        rollback()
+        raise
+
+    shutil.rmtree(backup_dir, ignore_errors=True)
+    return f"Converted local Git object format from {current_fmt or 'unknown'} to {target_format}"
 
 
 def _sync_empty_local_with_remote_head(repo_root: Path, branch_hint: str) -> None:
@@ -737,15 +861,15 @@ def git_init_local_workspace(
     status = get_git_status(root)
     repo_root = root.resolve()
     outputs: list[str] = []
+    remote_fmt: str | None = None
+    remote_branch = clean_branch
+    if clean_url:
+        remote_branch, remote_fmt = _detect_remote_repo_info(clean_url, repo_root)
 
     if not status.get("is_repo"):
-        init_proc = _run_git(repo_root, ["init", "-b", clean_branch], timeout=15)
-        if init_proc.returncode != 0:
-            init_proc = _run_git(repo_root, ["init"], timeout=15)
-        if init_proc.returncode != 0:
-            raise GitCommandError(_format_git_output(init_proc) or "git init failed")
-        if _format_git_output(init_proc):
-            outputs.append(_format_git_output(init_proc))
+        init_out = _init_repo_with_format(repo_root, clean_branch, remote_fmt)
+        if init_out:
+            outputs.append(init_out)
     else:
         repo_root = Path(status["repo_root"])
 
@@ -756,7 +880,6 @@ def git_init_local_workspace(
             raise GitCommandError(_format_git_output(fetch_proc) or "git fetch failed after binding remote")
         if _format_git_output(fetch_proc):
             outputs.append(_format_git_output(fetch_proc))
-        remote_branch = _detect_remote_default_branch(clean_url, repo_root)
         _sync_empty_local_with_remote_head(repo_root, remote_branch)
 
     if seed_readme:
@@ -787,6 +910,7 @@ def git_setup_workspace(
     repo_url_raw: str,
     switch_cb: Any = None,
     seed_readme: bool = True,
+    convert_object_format: bool = False,
 ) -> dict[str, Any]:
     """Clone or bind a GitHub repository into target_dir (or auto-derived default folder), authorize it, and switch workspace."""
     if shutil.which("git") is None:
@@ -807,7 +931,10 @@ def git_setup_workspace(
     is_empty = (not target_dir.exists()) or (not any(target_dir.iterdir()))
     if is_empty:
         target_dir.parent.mkdir(parents=True, exist_ok=True)
+        _, remote_fmt = _detect_remote_repo_info(clean_url, target_dir.parent)
         env = _git_subprocess_env(target_dir.parent)
+        if remote_fmt in ("sha1", "sha256"):
+            env["GIT_DEFAULT_HASH"] = remote_fmt
         clone_proc = _run_git(target_dir.parent, ["clone", clean_url, str(target_dir)], timeout=60, env=env)
         if clone_proc.returncode != 0:
             raise GitCommandError(_format_git_output(clone_proc) or "git clone failed")
@@ -815,18 +942,31 @@ def git_setup_workspace(
         if seed_readme:
             _seed_readme_if_empty(target_dir, derive_repo_name_from_url(clean_url))
     else:
-        remote_branch = _detect_remote_default_branch(clean_url, target_dir)
+        remote_branch, remote_fmt = _detect_remote_repo_info(clean_url, target_dir)
         st_before = get_git_status(target_dir)
+        logs: list[str] = []
         if not st_before.get("is_repo"):
-            init_proc = _run_git(target_dir, ["init", "-b", remote_branch], timeout=15)
-            if init_proc.returncode != 0:
-                _run_git(target_dir, ["init"], timeout=15)
+            _init_repo_with_format(target_dir, remote_branch, remote_fmt)
+        else:
+            local_fmt = get_local_object_format(target_dir)
+            if local_fmt and remote_fmt and local_fmt != remote_fmt:
+                if not convert_object_format:
+                    raise GitHashMismatchError(
+                        local_fmt,
+                        remote_fmt,
+                        f'Object format mismatch: local repository uses {local_fmt}, while remote "{clean_url}" uses {remote_fmt}.',
+                    )
+                conv_msg = convert_repo_object_format(target_dir, remote_fmt)
+                if conv_msg:
+                    logs.append(conv_msg)
         git_set_remote_workspace(target_dir, clean_url, init_if_needed=True)
         fetch_proc = _run_git(target_dir, ["fetch", "--prune", "origin"], timeout=60)
         if fetch_proc.returncode != 0:
             raise GitCommandError(_format_git_output(fetch_proc) or "git fetch failed after binding remote")
         _sync_empty_local_with_remote_head(target_dir, remote_branch)
-        output = _format_git_output(fetch_proc)
+        if _format_git_output(fetch_proc):
+            logs.append(_format_git_output(fetch_proc))
+        output = "\n".join(logs)
 
     resolved = target_dir.resolve()
     if switch_cb is not None:
@@ -923,6 +1063,16 @@ class MdPreviewerHandler(SimpleHTTPRequestHandler):
             self._send_json(HTTPStatus.FORBIDDEN, {"error": str(exc)})
         elif isinstance(exc, FileNotFoundError):
             self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+        elif isinstance(exc, GitHashMismatchError):
+            self._send_json(
+                HTTPStatus.CONFLICT,
+                {
+                    "error": str(exc),
+                    "code": "OBJECT_FORMAT_MISMATCH",
+                    "local_object_format": exc.local_object_format,
+                    "remote_object_format": exc.remote_object_format,
+                },
+            )
         elif isinstance(exc, GitCommandError):
             self._send_json(HTTPStatus.CONFLICT, {"error": str(exc)})
         elif isinstance(exc, (ValueError, json.JSONDecodeError, KeyError)):
@@ -1164,10 +1314,17 @@ class MdPreviewerHandler(SimpleHTTPRequestHandler):
                 repo_url = str(body.get("repo_url", ""))
                 should_switch = bool(body.get("switch_workspace", True))
                 seed_readme = bool(body.get("seed_readme", True))
+                convert_fmt = bool(body.get("convert_object_format", False))
                 cb = srv.set_root if should_switch else None
                 self._send_json(
                     HTTPStatus.OK,
-                    git_setup_workspace(target_dir, repo_url, switch_cb=cb, seed_readme=seed_readme),
+                    git_setup_workspace(
+                        target_dir,
+                        repo_url,
+                        switch_cb=cb,
+                        seed_readme=seed_readme,
+                        convert_object_format=convert_fmt,
+                    ),
                 )
             else:
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Unknown API endpoint: {parsed.path}"})

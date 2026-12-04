@@ -28,6 +28,12 @@ pub struct ApiError {
     pub status: u16,
     pub error: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub local_object_format: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remote_object_format: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub disk_mtime: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub disk_content: Option<String>,
@@ -35,19 +41,30 @@ pub struct ApiError {
 
 impl ApiError {
     pub fn forbidden(msg: impl Into<String>) -> Self {
-        Self { status: 403, error: msg.into(), disk_mtime: None, disk_content: None }
+        Self { status: 403, error: msg.into(), code: None, local_object_format: None, remote_object_format: None, disk_mtime: None, disk_content: None }
     }
     pub fn not_found(msg: impl Into<String>) -> Self {
-        Self { status: 404, error: msg.into(), disk_mtime: None, disk_content: None }
+        Self { status: 404, error: msg.into(), code: None, local_object_format: None, remote_object_format: None, disk_mtime: None, disk_content: None }
     }
     pub fn bad_request(msg: impl Into<String>) -> Self {
-        Self { status: 400, error: msg.into(), disk_mtime: None, disk_content: None }
+        Self { status: 400, error: msg.into(), code: None, local_object_format: None, remote_object_format: None, disk_mtime: None, disk_content: None }
     }
     pub fn conflict(msg: impl Into<String>, disk_mtime: Option<f64>, disk_content: Option<String>) -> Self {
-        Self { status: 409, error: msg.into(), disk_mtime, disk_content }
+        Self { status: 409, error: msg.into(), code: None, local_object_format: None, remote_object_format: None, disk_mtime, disk_content }
+    }
+    pub fn hash_mismatch(local_fmt: &str, remote_fmt: &str, msg: impl Into<String>) -> Self {
+        Self {
+            status: 409,
+            error: msg.into(),
+            code: Some("OBJECT_FORMAT_MISMATCH".to_string()),
+            local_object_format: Some(local_fmt.to_string()),
+            remote_object_format: Some(remote_fmt.to_string()),
+            disk_mtime: None,
+            disk_content: None,
+        }
     }
     pub fn internal(msg: impl Into<String>) -> Self {
-        Self { status: 500, error: msg.into(), disk_mtime: None, disk_content: None }
+        Self { status: 500, error: msg.into(), code: None, local_object_format: None, remote_object_format: None, disk_mtime: None, disk_content: None }
     }
     pub fn to_json_string(&self) -> String {
         serde_json::to_string(self).unwrap_or_else(|_| format!("{{\"status\":{},\"error\":\"{}\"}}", self.status, self.error))
@@ -919,12 +936,24 @@ fn resolve_windows_ssh_override(cwd: &Path) -> Option<String> {
     }
 }
 
-fn run_git_raw(cwd: &Path, args: &[&str], ssh_override: Option<&str>) -> std::io::Result<Output> {
+fn run_git_raw_env(
+    cwd: &Path,
+    args: &[&str],
+    ssh_override: Option<&str>,
+    extra_env: &[(&str, &str)],
+) -> std::io::Result<Output> {
     let mut cmd = Command::new("git");
     cmd.args(["-c", "core.quotepath=false"]);
     cmd.args(args);
     configure_git_command(&mut cmd, cwd, ssh_override);
+    for (k, v) in extra_env {
+        cmd.env(k, v);
+    }
     cmd.output()
+}
+
+fn run_git_raw(cwd: &Path, args: &[&str], ssh_override: Option<&str>) -> std::io::Result<Output> {
+    run_git_raw_env(cwd, args, ssh_override, &[])
 }
 
 fn format_git_output(out: &Output) -> String {
@@ -1372,11 +1401,21 @@ pub fn git_set_remote(root: &Path, url: &str, init_if_needed: bool) -> Result<Gi
         return Err(ApiError::conflict("git executable not found in PATH", None, None));
     }
 
+    let ssh_override = resolve_windows_ssh_override(root);
+    let (remote_branch, remote_fmt) = detect_remote_repo_info(&clean_url, root, ssh_override.as_deref());
+
     let repo_root = if !status.is_repo {
         if !init_if_needed {
             return Err(ApiError::bad_request("Current workspace is not a Git repository"));
         }
-        let init_out = match run_git_raw(root, &["init", "-b", "main"], None) {
+        let mut init_args: Vec<&str> = vec!["init"];
+        if let Some(fmt) = remote_fmt.as_deref() {
+            init_args.push("--object-format");
+            init_args.push(fmt);
+        }
+        init_args.push("-b");
+        init_args.push(&remote_branch);
+        let init_out = match run_git_raw(root, &init_args, None) {
             Ok(out) if out.status.success() => out,
             _ => run_git_raw(root, &["init"], None).map_err(|e| ApiError::internal(e.to_string()))?,
         };
@@ -1390,7 +1429,19 @@ pub fn git_set_remote(root: &Path, url: &str, init_if_needed: bool) -> Result<Gi
         }
         fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf())
     } else {
-        PathBuf::from(status.repo_root.as_deref().unwrap_or("."))
+        let rr = PathBuf::from(status.repo_root.as_deref().unwrap_or("."));
+        if let (Some(local_fmt), Some(rf)) = (get_local_object_format(&rr), remote_fmt.as_deref()) {
+            if local_fmt != rf {
+                return Err(ApiError::hash_mismatch(
+                    &local_fmt,
+                    rf,
+                    format!(
+                        "Object format mismatch: local repository uses {local_fmt}, while remote \"{clean_url}\" uses {rf}."
+                    ),
+                ));
+            }
+        }
+        rr
     };
 
     let has_origin = run_git_raw(&repo_root, &["remote", "get-url", "origin"], None)
@@ -1583,23 +1634,238 @@ fn seed_readme_if_empty(target_dir: &Path, title: &str) {
     let _ = atomic_write_text(&readme, &format!("# {title}\n\nInitialized with Folio.\n"));
 }
 
-fn detect_remote_default_branch(repo_url: &str, cwd: &Path, ssh_override: Option<&str>) -> String {
-    if let Ok(out) = run_git_raw(cwd, &["ls-remote", "--symref", repo_url, "HEAD"], ssh_override) {
+fn get_local_object_format(repo_root: &Path) -> Option<String> {
+    let out = run_git_raw(repo_root, &["rev-parse", "--show-object-format"], None).ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let fmt = String::from_utf8_lossy(&out.stdout).trim().to_ascii_lowercase();
+    if matches!(fmt.as_str(), "sha1" | "sha256") {
+        Some(fmt)
+    } else {
+        None
+    }
+}
+
+fn detect_remote_repo_info(repo_url: &str, cwd: &Path, ssh_override: Option<&str>) -> (String, Option<String>) {
+    let mut branch = "main".to_string();
+    let mut object_format: Option<String> = None;
+    if let Ok(out) = run_git_raw_env(
+        cwd,
+        &["ls-remote", "--symref", repo_url, "HEAD"],
+        ssh_override,
+        &[("GIT_TRACE_PACKET", "1")],
+    ) {
         if out.status.success() {
-            for line in String::from_utf8_lossy(&out.stdout).lines() {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            for line in stdout.lines() {
                 let t = line.trim();
                 if let Some(rest) = t.strip_prefix("ref:") {
                     let parts: Vec<&str> = rest.split_whitespace().collect();
-                    if let Some(branch) = parts.first().and_then(|r| r.strip_prefix("refs/heads/")) {
-                        if !branch.is_empty() {
-                            return branch.to_string();
+                    if let Some(b) = parts.first().and_then(|r| r.strip_prefix("refs/heads/")) {
+                        if !b.is_empty() {
+                            branch = b.to_string();
                         }
                     }
+                } else if let Some(oid) = t.split_whitespace().next() {
+                    if oid.len() == 64 && oid.chars().all(|c| c.is_ascii_hexdigit()) {
+                        object_format = Some("sha256".to_string());
+                    } else if oid.len() == 40 && oid.chars().all(|c| c.is_ascii_hexdigit()) && object_format.is_none() {
+                        object_format = Some("sha1".to_string());
+                    }
+                }
+            }
+            if object_format.is_none() {
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                if stderr.contains("object-format=sha256") {
+                    object_format = Some("sha256".to_string());
+                } else if stderr.contains("ls-remote<") {
+                    object_format = Some("sha1".to_string());
                 }
             }
         }
     }
-    "main".to_string()
+    (branch, object_format)
+}
+
+fn init_repo_with_format(dir: &Path, branch: &str, object_format: Option<&str>) -> Result<Output, ApiError> {
+    let mut args: Vec<&str> = vec!["init"];
+    if let Some(fmt) = object_format {
+        args.push("--object-format");
+        args.push(fmt);
+    }
+    args.push("-b");
+    args.push(branch);
+    let first = run_git_raw(dir, &args, None);
+    let out = match first {
+        Ok(o) if o.status.success() => o,
+        _ => {
+            let mut fallback: Vec<&str> = vec!["init"];
+            if let Some(fmt) = object_format {
+                fallback.push("--object-format");
+                fallback.push(fmt);
+            }
+            run_git_raw(dir, &fallback, None).map_err(|e| ApiError::internal(e.to_string()))?
+        }
+    };
+    if !out.status.success() {
+        let msg = format_git_output(&out);
+        return Err(ApiError::conflict(
+            if msg.is_empty() { "git init failed".to_string() } else { msg },
+            None,
+            None,
+        ));
+    }
+    Ok(out)
+}
+
+fn convert_repo_object_format(repo_root: &Path, target_format: &str) -> Result<String, ApiError> {
+    if !matches!(target_format, "sha1" | "sha256") {
+        return Err(ApiError::bad_request("Unsupported Git object format"));
+    }
+    let current_fmt = get_local_object_format(repo_root);
+    if current_fmt.as_deref() == Some(target_format) {
+        return Ok(String::new());
+    }
+    let git_dir = repo_root.join(".git");
+    if !git_dir.is_dir() {
+        return Err(ApiError::conflict(
+            "Only standard .git directory repositories can be converted automatically.",
+            None,
+            None,
+        ));
+    }
+
+    let branch = run_git_raw(repo_root, &["symbolic-ref", "--short", "HEAD"], None)
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "main".to_string());
+    let has_commits = run_git_raw(repo_root, &["rev-parse", "--verify", "HEAD"], None)
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    let user_name = run_git_raw(repo_root, &["config", "--local", "--get", "user.name"], None)
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|s| !s.is_empty());
+    let user_email = run_git_raw(repo_root, &["config", "--local", "--get", "user.email"], None)
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let backup_dir = repo_root.join(format!(".git.folio-bak-{stamp}"));
+    fs::rename(&git_dir, &backup_dir).map_err(|e| {
+        ApiError::conflict(format!("Failed to stage .git backup before format conversion: {e}"), None, None)
+    })?;
+
+    let rollback = |bak: &Path, gd: &Path| {
+        if gd.exists() {
+            let _ = fs::remove_dir_all(gd);
+        }
+        let _ = fs::rename(bak, gd);
+    };
+
+    if let Err(err) = init_repo_with_format(repo_root, &branch, Some(target_format)) {
+        rollback(&backup_dir, &git_dir);
+        return Err(err);
+    }
+    if let Some(ref name) = user_name {
+        let _ = run_git_raw(repo_root, &["config", "user.name", name], None);
+    }
+    if let Some(ref email) = user_email {
+        let _ = run_git_raw(repo_root, &["config", "user.email", email], None);
+    }
+
+    if has_commits {
+        let bak_str = backup_dir.to_string_lossy().into_owned();
+        let exp_out = match run_git_raw(repo_root, &["--git-dir", &bak_str, "fast-export", "--all", "--signed-tags=strip"], None) {
+            Ok(o) if o.status.success() => o.stdout,
+            Ok(o) => {
+                let msg = format_git_output(&o);
+                rollback(&backup_dir, &git_dir);
+                return Err(ApiError::conflict(
+                    if msg.is_empty() { "git fast-export failed".to_string() } else { msg },
+                    None,
+                    None,
+                ));
+            }
+            Err(e) => {
+                rollback(&backup_dir, &git_dir);
+                return Err(ApiError::internal(e.to_string()));
+            }
+        };
+
+        let mut imp_cmd = Command::new("git");
+        imp_cmd.args(["-c", "core.quotepath=false", "fast-import", "--quiet"]);
+        configure_git_command(&mut imp_cmd, repo_root, None);
+        imp_cmd.stdin(std::process::Stdio::piped());
+        imp_cmd.stdout(std::process::Stdio::piped());
+        imp_cmd.stderr(std::process::Stdio::piped());
+        let mut child = match imp_cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                rollback(&backup_dir, &git_dir);
+                return Err(ApiError::internal(e.to_string()));
+            }
+        };
+        if let Some(mut stdin) = child.stdin.take() {
+            use std::io::Write;
+            if let Err(e) = stdin.write_all(&exp_out) {
+                rollback(&backup_dir, &git_dir);
+                return Err(ApiError::internal(e.to_string()));
+            }
+        }
+        let imp_res = match child.wait_with_output() {
+            Ok(o) => o,
+            Err(e) => {
+                rollback(&backup_dir, &git_dir);
+                return Err(ApiError::internal(e.to_string()));
+            }
+        };
+        if !imp_res.status.success() {
+            let msg = format_git_output(&imp_res);
+            rollback(&backup_dir, &git_dir);
+            return Err(ApiError::conflict(
+                if msg.is_empty() { "git fast-import failed".to_string() } else { msg },
+                None,
+                None,
+            ));
+        }
+
+        let head_ok = run_git_raw(repo_root, &["rev-parse", "--verify", "HEAD"], None)
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        if !head_ok {
+            if let Ok(refs) = run_git_raw(repo_root, &["for-each-ref", "--format=%(refname)", "refs/heads"], None) {
+                if let Some(first_ref) = String::from_utf8_lossy(&refs.stdout).lines().map(str::trim).find(|s| !s.is_empty()) {
+                    let _ = run_git_raw(repo_root, &["symbolic-ref", "HEAD", first_ref], None);
+                }
+            }
+        }
+        let _ = run_git_raw(repo_root, &["reset", "--mixed", "HEAD"], None);
+    }
+
+    if get_local_object_format(repo_root).as_deref() != Some(target_format) {
+        rollback(&backup_dir, &git_dir);
+        return Err(ApiError::conflict(
+            format!("Converted repository did not match expected format {target_format}"),
+            None,
+            None,
+        ));
+    }
+
+    let _ = fs::remove_dir_all(&backup_dir);
+    Ok(format!(
+        "Converted local Git object format from {} to {target_format}",
+        current_fmt.unwrap_or_else(|| "unknown".to_string())
+    ))
 }
 
 fn sync_empty_local_with_remote_head(repo_root: &Path, branch_hint: &str, ssh_override: Option<&str>) {
@@ -1651,20 +1917,15 @@ pub fn git_init_local(
     }
 
     let mut outputs: Vec<String> = Vec::new();
+    let ssh_hint = resolve_windows_ssh_override(root);
+    let (_remote_branch_hint, remote_fmt) = if !clean_url.is_empty() {
+        detect_remote_repo_info(&clean_url, root, ssh_hint.as_deref())
+    } else {
+        (clean_branch.clone(), None)
+    };
     let repo_root = if !st_before.is_repo {
         let canon = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-        let init_out = match run_git_raw(&canon, &["init", "-b", &clean_branch], None) {
-            Ok(out) if out.status.success() => out,
-            _ => run_git_raw(&canon, &["init"], None).map_err(|e| ApiError::internal(e.to_string()))?,
-        };
-        if !init_out.status.success() {
-            let msg = format_git_output(&init_out);
-            return Err(ApiError::conflict(
-                if msg.is_empty() { "git init failed".to_string() } else { msg },
-                None,
-                None,
-            ));
-        }
+        let init_out = init_repo_with_format(&canon, &clean_branch, remote_fmt.as_deref())?;
         let m = format_git_output(&init_out);
         if !m.is_empty() {
             outputs.push(m);
@@ -1691,7 +1952,7 @@ pub fn git_init_local(
         if !msg.is_empty() {
             outputs.push(msg);
         }
-        let remote_branch = detect_remote_default_branch(&clean_url, &repo_root, ssh_ref);
+        let (remote_branch, _) = detect_remote_repo_info(&clean_url, &repo_root, ssh_ref);
         sync_empty_local_with_remote_head(&repo_root, &remote_branch, ssh_ref);
     }
 
@@ -1713,6 +1974,7 @@ pub fn git_setup_workspace(
     repo_url_raw: &str,
     base_dir_hint: Option<&Path>,
     seed_readme: bool,
+    convert_object_format: bool,
 ) -> Result<(PathBuf, String, GitStatusResponse), ApiError> {
     let clean_url = validate_remote_url(repo_url_raw)?;
     let trimmed = target_dir_raw.trim();
@@ -1748,8 +2010,13 @@ pub fn git_setup_workspace(
             .ok_or_else(|| ApiError::bad_request("Target folder must have a parent directory"))?;
         fs::create_dir_all(parent).map_err(|e| ApiError::internal(e.to_string()))?;
         let ssh_override = resolve_windows_ssh_override(parent);
+        let (_, remote_fmt) = detect_remote_repo_info(&clean_url, parent, ssh_override.as_deref());
+        let mut clone_env: Vec<(&str, &str)> = Vec::new();
+        if let Some(fmt) = remote_fmt.as_deref() {
+            clone_env.push(("GIT_DEFAULT_HASH", fmt));
+        }
         let target_str = target_dir.to_string_lossy().into_owned();
-        let out = run_git_raw(parent, &["clone", &clean_url, &target_str], ssh_override.as_deref())
+        let out = run_git_raw_env(parent, &["clone", &clean_url, &target_str], ssh_override.as_deref(), &clone_env)
             .map_err(|e| ApiError::internal(e.to_string()))?;
         let msg = format_git_output(&out);
         if !out.status.success() {
@@ -1767,13 +2034,27 @@ pub fn git_setup_workspace(
     } else {
         let ssh_override = resolve_windows_ssh_override(&target_dir);
         let ssh_ref = ssh_override.as_deref();
-        let remote_branch = detect_remote_default_branch(&clean_url, &target_dir, ssh_ref);
+        let (remote_branch, remote_fmt) = detect_remote_repo_info(&clean_url, &target_dir, ssh_ref);
         let st_before = git_status(&target_dir)?;
+        let mut logs: Vec<String> = Vec::new();
         if !st_before.is_repo {
-            let _ = match run_git_raw(&target_dir, &["init", "-b", &remote_branch], None) {
-                Ok(out) if out.status.success() => out,
-                _ => run_git_raw(&target_dir, &["init"], None).map_err(|e| ApiError::internal(e.to_string()))?,
-            };
+            init_repo_with_format(&target_dir, &remote_branch, remote_fmt.as_deref())?;
+        } else if let (Some(local_fmt), Some(rf)) = (get_local_object_format(&target_dir), remote_fmt.as_deref()) {
+            if local_fmt != rf {
+                if !convert_object_format {
+                    return Err(ApiError::hash_mismatch(
+                        &local_fmt,
+                        rf,
+                        format!(
+                            "Object format mismatch: local repository uses {local_fmt}, while remote \"{clean_url}\" uses {rf}."
+                        ),
+                    ));
+                }
+                let conv_msg = convert_repo_object_format(&target_dir, rf)?;
+                if !conv_msg.is_empty() {
+                    logs.push(conv_msg);
+                }
+            }
         }
         git_set_remote(&target_dir, &clean_url, true)?;
         let out = run_git_raw(&target_dir, &["fetch", "--prune", "origin"], ssh_ref)
@@ -1786,8 +2067,11 @@ pub fn git_setup_workspace(
                 None,
             ));
         }
+        if !msg.is_empty() {
+            logs.push(msg);
+        }
         sync_empty_local_with_remote_head(&target_dir, &remote_branch, ssh_ref);
-        msg
+        logs.join("\n")
     };
 
     let resolved = fs::canonicalize(&target_dir).unwrap_or(target_dir);
@@ -1938,14 +2222,14 @@ mod tests {
             format!("file:///{bare_clean}")
         };
 
-        let (resolved, _out, st) = git_setup_workspace(&target_notes.to_string_lossy(), &remote_uri, None, true).unwrap();
+        let (resolved, _out, st) = git_setup_workspace(&target_notes.to_string_lossy(), &remote_uri, None, true, false).unwrap();
         assert!(st.is_repo);
         assert_eq!(st.remote_url.as_deref(), Some(remote_uri.as_str()));
         assert!(resolved.join("README.md").is_file());
 
         // Test cloud-URL-only setup with empty target_dir (auto-derived under base_dir_hint/FolioNotes/<repo>)
         let auto_parent = temp_workspace("git_auto_docs");
-        let (auto_resolved, _out_auto, st_auto) = git_setup_workspace("", &remote_uri, Some(&auto_parent), true).unwrap();
+        let (auto_resolved, _out_auto, st_auto) = git_setup_workspace("", &remote_uri, Some(&auto_parent), true, false).unwrap();
         assert!(st_auto.is_repo);
         assert!(auto_resolved.ends_with("FolioNotes\\git_cfg_bare") || auto_resolved.ends_with("FolioNotes/git_cfg_bare") || auto_resolved.join("README.md").is_file());
         let _ = fs::remove_dir_all(&auto_parent);
@@ -1989,5 +2273,58 @@ mod tests {
 
         let _ = fs::remove_dir_all(&bare);
         let _ = fs::remove_dir_all(&clone_parent);
+    }
+
+    #[test]
+    fn git_sha256_auto_match_and_conversion() {
+        let bare256 = temp_workspace("git_sha256_bare");
+        assert!(Command::new("git")
+            .args(["init", "--bare", "--object-format=sha256", "-b", "main"])
+            .arg(&bare256)
+            .output()
+            .unwrap()
+            .status
+            .success());
+        let bare_canon = fs::canonicalize(&bare256).unwrap();
+        let bare_clean = strip_verbatim(&bare_canon).to_string_lossy().replace('\\', "/");
+        let remote256 = if bare_clean.starts_with('/') {
+            format!("file://{bare_clean}")
+        } else {
+            format!("file:///{bare_clean}")
+        };
+
+        // 1. Non-empty non-git folder auto-initializes as sha256 to match remote
+        let notes_new = temp_workspace("git_sha256_new");
+        create_entry(&notes_new, "hello.md", "file", "# SHA256 Note\n").unwrap();
+        let (_r1, _o1, st1) = git_setup_workspace(&notes_new.to_string_lossy(), &remote256, None, false, false).unwrap();
+        assert!(st1.is_repo);
+        assert_eq!(get_local_object_format(&notes_new).as_deref(), Some("sha256"));
+        let push1 = git_push(&notes_new, "sha256 init push", true).unwrap();
+        assert!(push1.ok);
+
+        // 2. Existing sha1 repo with commits & dirty file: refuses without convert=true, converts cleanly when convert=true
+        let existing_sha1 = temp_workspace("git_sha1_existing");
+        assert!(Command::new("git").args(["init", "-b", "main"]).arg(&existing_sha1).output().unwrap().status.success());
+        assert!(run_git_raw(&existing_sha1, &["config", "user.name", "Folio"], None).unwrap().status.success());
+        assert!(run_git_raw(&existing_sha1, &["config", "user.email", "f@folio.local"], None).unwrap().status.success());
+        create_entry(&existing_sha1, "legacy.md", "file", "# Legacy SHA1\n").unwrap();
+        assert!(run_git_raw(&existing_sha1, &["add", "-A"], None).unwrap().status.success());
+        assert!(run_git_raw(&existing_sha1, &["commit", "-m", "legacy commit"], None).unwrap().status.success());
+        create_entry(&existing_sha1, "unsaved.md", "file", "keep untracked\n").unwrap();
+
+        let err = git_setup_workspace(&existing_sha1.to_string_lossy(), &remote256, None, false, false).unwrap_err();
+        assert_eq!(err.code.as_deref(), Some("OBJECT_FORMAT_MISMATCH"));
+        assert_eq!(err.local_object_format.as_deref(), Some("sha1"));
+        assert_eq!(err.remote_object_format.as_deref(), Some("sha256"));
+
+        let (_r2, _o2, st2) = git_setup_workspace(&existing_sha1.to_string_lossy(), &remote256, None, false, true).unwrap();
+        assert!(st2.is_repo);
+        assert_eq!(get_local_object_format(&existing_sha1).as_deref(), Some("sha256"));
+        assert_eq!(read_file(&existing_sha1, "legacy.md").unwrap().content, "# Legacy SHA1\n");
+        assert_eq!(read_file(&existing_sha1, "unsaved.md").unwrap().content, "keep untracked\n");
+
+        let _ = fs::remove_dir_all(&bare256);
+        let _ = fs::remove_dir_all(&notes_new);
+        let _ = fs::remove_dir_all(&existing_sha1);
     }
 }

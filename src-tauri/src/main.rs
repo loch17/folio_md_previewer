@@ -876,13 +876,15 @@ async fn api_git_setup_workspace(
     repo_url: String,
     switch_workspace: Option<bool>,
     seed_readme: Option<bool>,
+    convert_object_format: Option<bool>,
 ) -> Result<GitSetupResponse, String> {
     let dir_clone = target_dir.unwrap_or_default();
     let url_clone = repo_url.clone();
     let docs_hint = app.path().document_dir().ok();
     let seed = seed_readme.unwrap_or(true);
+    let convert_fmt = convert_object_format.unwrap_or(false);
     let (resolved, output, st) = tauri::async_runtime::spawn_blocking(move || {
-        git_setup_workspace(&dir_clone, &url_clone, docs_hint.as_deref(), seed)
+        git_setup_workspace(&dir_clone, &url_clone, docs_hint.as_deref(), seed, convert_fmt)
     })
     .await
     .map_err(|e| ApiError::internal(e.to_string()).to_json_string())?

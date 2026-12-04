@@ -66,7 +66,7 @@ class ServerApiTests(unittest.TestCase):
             headers["Content-Type"] = "application/json"
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(req, timeout=5) as resp:
+            with urllib.request.urlopen(req, timeout=20) as resp:
                 return resp.status, resp.read(), {k.lower(): v for k, v in resp.headers.items()}
         except urllib.error.HTTPError as err:
             return err.code, err.read(), {k.lower(): v for k, v in err.headers.items()}
@@ -330,6 +330,71 @@ class ServerApiTests(unittest.TestCase):
             self.assertTrue((expected_dir / "README.md").is_file())
             self.assertEqual(auto_res["config"]["sync_local_path"], str(expected_dir))
             self.assertEqual(len(auto_res["config"]["authorized_targets"]), 1)
+
+    def test_git_sha256_auto_match_and_conversion(self) -> None:
+        with tempfile.TemporaryDirectory() as remote_tmp, tempfile.TemporaryDirectory() as local_tmp:
+            bare256 = Path(remote_tmp) / "sha256-notes.git"
+            subprocess.run(
+                ["git", "init", "--bare", "--object-format=sha256", "-b", "main", str(bare256)],
+                check=True,
+                capture_output=True,
+            )
+            remote256 = bare256.resolve().as_uri()
+
+            # 1) Non-empty non-git folder auto-initializes as sha256 to match remote
+            notes_new = Path(local_tmp) / "notes_new"
+            notes_new.mkdir(parents=True, exist_ok=True)
+            (notes_new / "hello.md").write_text("# SHA256\n", encoding="utf-8")
+            status, raw, _ = self.request(
+                "POST",
+                "/api/git/setup",
+                {"target_dir": str(notes_new), "repo_url": remote256, "switch_workspace": False, "seed_readme": False},
+            )
+            self.assertEqual(status, 200)
+            fmt_out = subprocess.check_output(
+                ["git", "-C", str(notes_new), "rev-parse", "--show-object-format"], text=True
+            ).strip()
+            self.assertEqual(fmt_out, "sha256")
+
+            # 2) Existing sha1 repo refuses without convert_object_format=True, then converts & preserves files
+            legacy_sha1 = Path(local_tmp) / "legacy_sha1"
+            legacy_sha1.mkdir(parents=True, exist_ok=True)
+            subprocess.run(["git", "init", "-b", "main", str(legacy_sha1)], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(legacy_sha1), "config", "user.name", "Tester"], check=True)
+            subprocess.run(["git", "-C", str(legacy_sha1), "config", "user.email", "t@folio.local"], check=True)
+            (legacy_sha1 / "old.md").write_text("# Old\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(legacy_sha1), "add", "-A"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(legacy_sha1), "commit", "-m", "old commit"], check=True, capture_output=True)
+            (legacy_sha1 / "untracked.md").write_text("keep me\n", encoding="utf-8")
+
+            status, raw, _ = self.request(
+                "POST",
+                "/api/git/setup",
+                {"target_dir": str(legacy_sha1), "repo_url": remote256, "switch_workspace": False},
+            )
+            self.assertEqual(status, 409)
+            err_body = json.loads(raw.decode("utf-8"))
+            self.assertEqual(err_body.get("code"), "OBJECT_FORMAT_MISMATCH")
+            self.assertEqual(err_body.get("local_object_format"), "sha1")
+            self.assertEqual(err_body.get("remote_object_format"), "sha256")
+
+            status, raw, _ = self.request(
+                "POST",
+                "/api/git/setup",
+                {
+                    "target_dir": str(legacy_sha1),
+                    "repo_url": remote256,
+                    "switch_workspace": False,
+                    "convert_object_format": True,
+                },
+            )
+            self.assertEqual(status, 200)
+            fmt_after = subprocess.check_output(
+                ["git", "-C", str(legacy_sha1), "rev-parse", "--show-object-format"], text=True
+            ).strip()
+            self.assertEqual(fmt_after, "sha256")
+            self.assertEqual((legacy_sha1 / "old.md").read_text(encoding="utf-8"), "# Old\n")
+            self.assertEqual((legacy_sha1 / "untracked.md").read_text(encoding="utf-8"), "keep me\n")
 
 
 if __name__ == "__main__":

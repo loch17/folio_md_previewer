@@ -2390,9 +2390,20 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
     }
   }
 
+  function promptHashFormatConversion(errData, remoteUrl) {
+    const localFmt = String(errData?.local_object_format || 'sha1').toUpperCase();
+    const remoteFmt = String(errData?.remote_object_format || 'sha256').toUpperCase();
+    return window.confirm(
+      `Git hash format mismatch:\n• Local repository uses ${localFmt}\n• Remote "${remoteUrl}" uses ${remoteFmt}\n\n`
+      + `Convert local Git history from ${localFmt} to ${remoteFmt} and continue connecting?\n`
+      + `(All notes and uncommitted files stay untouched.)`
+    );
+  }
+
   async function runGitSetRemote() {
     if (!state.serverMode || state.git.busy) return;
     const rawUrl = $('git-remote-input')?.value || '';
+    let retryConvert = false;
     state.git.busy = true;
     renderGitUi();
     try {
@@ -2402,11 +2413,19 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
       await saveGitConfig({ authorize_current: true, github_repo_url: res.status?.remote_url || rawUrl }, true);
       showToast(res.summary || 'Git remote connected and authorized', 'success');
     } catch (err) {
+      if (err?.data?.code === 'OBJECT_FORMAT_MISMATCH') {
+        retryConvert = promptHashFormatConversion(err.data, rawUrl);
+      }
       state.git.lastOutput = err.message;
-      showToast(`Remote config failed: ${err.message}`, 'error', 4500);
+      if (!retryConvert) {
+        showToast(`Remote config failed: ${err.message}`, 'error', 4800);
+      }
     } finally {
       state.git.busy = false;
       renderGitUi();
+    }
+    if (retryConvert && state.workspaceRoot) {
+      await setupGitWorkspace(state.workspaceRoot, rawUrl, false, true).catch(() => {});
     }
   }
 
@@ -2433,12 +2452,19 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
     }
   }
 
-  async function setupGitWorkspace(targetDir = '', repoUrl = '', switchWorkspace = true) {
+  async function setupGitWorkspace(targetDir = '', repoUrl = '', switchWorkspace = true, convertObjectFormat = false) {
     if (!state.serverMode || state.git.busy) return null;
+    let retryWithConvert = false;
     state.git.busy = true;
     renderGitUi();
     try {
-      const res = await global.MdApi.gitSetupWorkspace(targetDir, repoUrl, switchWorkspace, true);
+      const res = await global.MdApi.gitSetupWorkspace(
+        targetDir,
+        repoUrl,
+        switchWorkspace,
+        true,
+        convertObjectFormat
+      );
       state.git.lastOutput = res.output || res.summary || '';
       if (res.config) applyGitConfig(res.config);
       if (switchWorkspace && res.root) {
@@ -2469,13 +2495,26 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
       showToast(res.summary || 'Git repository initialized & connected', 'success');
       return res;
     } catch (err) {
-      state.git.lastOutput = err.message;
-      showToast(`Setup failed: ${err.message}`, 'error', 4800);
-      throw err;
+      if (!convertObjectFormat && err?.data?.code === 'OBJECT_FORMAT_MISMATCH') {
+        retryWithConvert = promptHashFormatConversion(err.data, repoUrl);
+        state.git.lastOutput = err.message;
+        if (!retryWithConvert) {
+          showToast(err.message, 'error', 5200);
+          throw err;
+        }
+      } else {
+        state.git.lastOutput = err.message;
+        showToast(`Setup failed: ${err.message}`, 'error', 4800);
+        throw err;
+      }
     } finally {
       state.git.busy = false;
       renderGitUi();
     }
+    if (retryWithConvert) {
+      return setupGitWorkspace(targetDir, repoUrl, switchWorkspace, true);
+    }
+    return null;
   }
 
   function readGitAutoSyncFormPatch() {
