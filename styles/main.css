@@ -1700,6 +1700,29 @@ body.zen-mode #statusbar {
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+.git-auth-banner {
+  border: 1px solid var(--alert-warning-fg, #C77D20);
+  border-left: 4px solid var(--alert-warning-fg, #C77D20);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: color-mix(in srgb, var(--alert-warning-fg, #C77D20) 10%, var(--panel-bg));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.git-auth-banner-text {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--panel-fg);
+}
+
+.git-auth-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 #lightbox-img {
   max-width: 92vw;
   max-height: 90vh;

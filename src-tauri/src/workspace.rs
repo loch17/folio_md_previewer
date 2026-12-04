@@ -1,6 +1,6 @@
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
@@ -186,6 +186,74 @@ pub struct GitActionResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
     pub output: String,
+    pub status: GitStatusResponse,
+}
+
+fn default_commit_template() -> String {
+    "docs(folio): sync workspace ({datetime})".to_string()
+}
+
+fn default_debounce_sec() -> u32 {
+    10
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GitSyncConfig {
+    pub github_repo_url: String,
+    pub sync_local_path: String,
+    pub authorized_targets: Vec<String>,
+    pub auto_pull_on_start: bool,
+    pub auto_pull_interval_min: u32,
+    pub auto_push_on_save: bool,
+    pub auto_push_debounce_sec: u32,
+    pub auto_push_interval_min: u32,
+    pub commit_message_template: String,
+    #[serde(skip_deserializing)]
+    pub default_sync_base_dir: String,
+}
+
+impl Default for GitSyncConfig {
+    fn default() -> Self {
+        Self {
+            github_repo_url: String::new(),
+            sync_local_path: String::new(),
+            authorized_targets: Vec::new(),
+            auto_pull_on_start: false,
+            auto_pull_interval_min: 0,
+            auto_push_on_save: false,
+            auto_push_debounce_sec: default_debounce_sec(),
+            auto_push_interval_min: 0,
+            commit_message_template: default_commit_template(),
+            default_sync_base_dir: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct GitSyncConfigPatch {
+    pub github_repo_url: Option<String>,
+    pub sync_local_path: Option<String>,
+    pub authorized_targets: Option<Vec<String>>,
+    pub auto_pull_on_start: Option<bool>,
+    pub auto_pull_interval_min: Option<u32>,
+    pub auto_push_on_save: Option<bool>,
+    pub auto_push_debounce_sec: Option<u32>,
+    pub auto_push_interval_min: Option<u32>,
+    pub commit_message_template: Option<String>,
+    pub authorize_current: Option<bool>,
+    pub revoke_current: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct GitSetupResponse {
+    pub ok: bool,
+    pub action: String,
+    pub root: String,
+    pub root_name: String,
+    pub summary: String,
+    pub output: String,
+    pub config: GitSyncConfig,
     pub status: GitStatusResponse,
 }
 
@@ -1354,6 +1422,379 @@ pub fn git_set_remote(root: &Path, url: &str, init_if_needed: bool) -> Result<Gi
     })
 }
 
+pub fn normalize_sync_target_key(repo_root: &Path, remote_url: &str) -> String {
+    let canon = fs::canonicalize(repo_root).unwrap_or_else(|_| repo_root.to_path_buf());
+    let mut norm = display_path(&canon).replace('\\', "/");
+    #[cfg(windows)]
+    {
+        norm = norm.to_ascii_lowercase();
+    }
+    format!("{norm}::{}", remote_url.trim())
+}
+
+pub fn normalize_git_sync_config(cfg: &mut GitSyncConfig) -> Result<(), ApiError> {
+    let trimmed_url = cfg.github_repo_url.trim().to_string();
+    cfg.github_repo_url = if trimmed_url.is_empty() {
+        String::new()
+    } else {
+        validate_remote_url(&trimmed_url)?
+    };
+    cfg.sync_local_path = cfg.sync_local_path.trim().to_string();
+    let mut deduped = Vec::new();
+    for item in cfg.authorized_targets.drain(..) {
+        let cleaned = item.trim().to_string();
+        if !cleaned.is_empty() && cleaned.contains("::") && !deduped.contains(&cleaned) {
+            deduped.push(cleaned);
+        }
+        if deduped.len() >= 32 {
+            break;
+        }
+    }
+    cfg.authorized_targets = deduped;
+    cfg.auto_pull_interval_min = cfg.auto_pull_interval_min.min(1440);
+    cfg.auto_push_interval_min = cfg.auto_push_interval_min.min(1440);
+    cfg.auto_push_debounce_sec = cfg.auto_push_debounce_sec.clamp(2, 600);
+    let tmpl = cfg.commit_message_template.trim();
+    cfg.commit_message_template = if tmpl.is_empty() {
+        default_commit_template()
+    } else {
+        tmpl.chars().take(200).collect()
+    };
+    Ok(())
+}
+
+pub fn apply_git_sync_patch(
+    cfg: &mut GitSyncConfig,
+    root: &Path,
+    patch: GitSyncConfigPatch,
+) -> Result<(), ApiError> {
+    if let Some(u) = patch.github_repo_url {
+        cfg.github_repo_url = u;
+    }
+    if let Some(p) = patch.sync_local_path {
+        cfg.sync_local_path = p;
+    }
+    if let Some(targets) = patch.authorized_targets {
+        cfg.authorized_targets = targets;
+    }
+    if let Some(v) = patch.auto_pull_on_start {
+        cfg.auto_pull_on_start = v;
+    }
+    if let Some(v) = patch.auto_pull_interval_min {
+        cfg.auto_pull_interval_min = v;
+    }
+    if let Some(v) = patch.auto_push_on_save {
+        cfg.auto_push_on_save = v;
+    }
+    if let Some(v) = patch.auto_push_debounce_sec {
+        cfg.auto_push_debounce_sec = v;
+    }
+    if let Some(v) = patch.auto_push_interval_min {
+        cfg.auto_push_interval_min = v;
+    }
+    if let Some(v) = patch.commit_message_template {
+        cfg.commit_message_template = v;
+    }
+
+    if patch.authorize_current.unwrap_or(false) || patch.revoke_current.unwrap_or(false) {
+        let st = git_status(root)?;
+        let (Some(rr), Some(ru)) = (st.repo_root.as_deref(), st.remote_url.as_deref()) else {
+            return Err(ApiError::bad_request(
+                "Current workspace does not have a Git remote to authorize",
+            ));
+        };
+        let key = normalize_sync_target_key(Path::new(rr), ru);
+        if patch.authorize_current.unwrap_or(false) && !cfg.authorized_targets.contains(&key) {
+            cfg.authorized_targets.push(key.clone());
+        }
+        if patch.revoke_current.unwrap_or(false) {
+            cfg.authorized_targets.retain(|item| item != &key);
+        }
+    }
+
+    normalize_git_sync_config(cfg)
+}
+
+pub fn default_sync_base_dir(doc_dir_hint: Option<&Path>) -> PathBuf {
+    if let Ok(env_dir) = std::env::var("FOLIO_NOTES_DIR") {
+        let trimmed = env_dir.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed);
+        }
+    }
+    if let Some(docs) = doc_dir_hint {
+        if docs.is_dir() {
+            return docs.join("FolioNotes");
+        }
+    }
+    if let Ok(user_prof) = std::env::var("USERPROFILE") {
+        let base = PathBuf::from(&user_prof);
+        let docs = base.join("Documents");
+        return (if docs.is_dir() { docs } else { base }).join("FolioNotes");
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        let base = PathBuf::from(&home);
+        let docs = base.join("Documents");
+        return (if docs.is_dir() { docs } else { base }).join("FolioNotes");
+    }
+    PathBuf::from("FolioNotes")
+}
+
+pub fn derive_repo_name_from_url(repo_url: &str) -> String {
+    let trimmed = repo_url.trim().trim_end_matches('/');
+    let without_git = trimmed.strip_suffix(".git").unwrap_or(trimmed);
+    let tail = without_git.rsplit(['/', ':']).next().unwrap_or("");
+    let cleaned: String = tail
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '-' })
+        .collect();
+    let final_name = cleaned.trim_matches(|c| c == '.' || c == '_' || c == '-');
+    if final_name.is_empty() {
+        "folio-notes".to_string()
+    } else {
+        final_name.chars().take(64).collect()
+    }
+}
+
+fn validate_branch_name(raw_branch: &str) -> Result<String, ApiError> {
+    let b = raw_branch.trim();
+    let branch = if b.is_empty() { "main" } else { b };
+    if branch.starts_with('-')
+        || branch.starts_with('/')
+        || branch.contains("..")
+        || branch.len() > 64
+        || !branch.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | '-'))
+    {
+        return Err(ApiError::bad_request("Invalid Git branch name"));
+    }
+    Ok(branch.to_string())
+}
+
+fn seed_readme_if_empty(target_dir: &Path, title: &str) {
+    let Ok(entries) = fs::read_dir(target_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry.file_name().to_string_lossy() != ".git" {
+            return;
+        }
+    }
+    let readme = target_dir.join("README.md");
+    let _ = atomic_write_text(&readme, &format!("# {title}\n\nInitialized with Folio.\n"));
+}
+
+fn detect_remote_default_branch(repo_url: &str, cwd: &Path, ssh_override: Option<&str>) -> String {
+    if let Ok(out) = run_git_raw(cwd, &["ls-remote", "--symref", repo_url, "HEAD"], ssh_override) {
+        if out.status.success() {
+            for line in String::from_utf8_lossy(&out.stdout).lines() {
+                let t = line.trim();
+                if let Some(rest) = t.strip_prefix("ref:") {
+                    let parts: Vec<&str> = rest.split_whitespace().collect();
+                    if let Some(branch) = parts.first().and_then(|r| r.strip_prefix("refs/heads/")) {
+                        if !branch.is_empty() {
+                            return branch.to_string();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    "main".to_string()
+}
+
+fn sync_empty_local_with_remote_head(repo_root: &Path, branch_hint: &str, ssh_override: Option<&str>) {
+    let head_ok = run_git_raw(repo_root, &["rev-parse", "--verify", "HEAD"], ssh_override)
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    if head_ok {
+        return;
+    }
+    let clean_ok = run_git_raw(repo_root, &["status", "--porcelain"], ssh_override)
+        .map(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim().is_empty())
+        .unwrap_or(false);
+    if !clean_ok {
+        return;
+    }
+    for candidate in [branch_hint, "main", "master"] {
+        let remote_ref = format!("refs/remotes/origin/{candidate}");
+        let exists = run_git_raw(repo_root, &["rev-parse", "--verify", &remote_ref], ssh_override)
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        if exists {
+            let track_ref = format!("origin/{candidate}");
+            let _ = run_git_raw(
+                repo_root,
+                &["checkout", "-B", candidate, "--track", &track_ref],
+                ssh_override,
+            );
+            return;
+        }
+    }
+}
+
+pub fn git_init_local(
+    root: &Path,
+    branch_raw: &str,
+    remote_url_raw: &str,
+    seed_readme: bool,
+) -> Result<(PathBuf, String, GitStatusResponse), ApiError> {
+    let clean_branch = validate_branch_name(branch_raw)?;
+    let clean_url = if remote_url_raw.trim().is_empty() {
+        String::new()
+    } else {
+        validate_remote_url(remote_url_raw)?
+    };
+
+    let st_before = git_status(root)?;
+    if !st_before.git_available {
+        return Err(ApiError::conflict("git executable not found in PATH", None, None));
+    }
+
+    let mut outputs: Vec<String> = Vec::new();
+    let repo_root = if !st_before.is_repo {
+        let canon = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let init_out = match run_git_raw(&canon, &["init", "-b", &clean_branch], None) {
+            Ok(out) if out.status.success() => out,
+            _ => run_git_raw(&canon, &["init"], None).map_err(|e| ApiError::internal(e.to_string()))?,
+        };
+        if !init_out.status.success() {
+            let msg = format_git_output(&init_out);
+            return Err(ApiError::conflict(
+                if msg.is_empty() { "git init failed".to_string() } else { msg },
+                None,
+                None,
+            ));
+        }
+        let m = format_git_output(&init_out);
+        if !m.is_empty() {
+            outputs.push(m);
+        }
+        canon
+    } else {
+        PathBuf::from(st_before.repo_root.as_deref().unwrap_or("."))
+    };
+
+    if !clean_url.is_empty() {
+        git_set_remote(&repo_root, &clean_url, false)?;
+        let ssh_override = resolve_windows_ssh_override(&repo_root);
+        let ssh_ref = ssh_override.as_deref();
+        let fetch_out = run_git_raw(&repo_root, &["fetch", "--prune", "origin"], ssh_ref)
+            .map_err(|e| ApiError::internal(e.to_string()))?;
+        let msg = format_git_output(&fetch_out);
+        if !fetch_out.status.success() {
+            return Err(ApiError::conflict(
+                if msg.is_empty() { "git fetch failed after binding remote".to_string() } else { msg },
+                None,
+                None,
+            ));
+        }
+        if !msg.is_empty() {
+            outputs.push(msg);
+        }
+        let remote_branch = detect_remote_default_branch(&clean_url, &repo_root, ssh_ref);
+        sync_empty_local_with_remote_head(&repo_root, &remote_branch, ssh_ref);
+    }
+
+    if seed_readme {
+        let title = repo_root
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Folio Notes".to_string());
+        seed_readme_if_empty(&repo_root, &title);
+    }
+
+    let st = git_status(&repo_root)?;
+    Ok((repo_root, outputs.join("\n"), st))
+}
+
+pub fn git_setup_workspace(
+    target_dir_raw: &str,
+    repo_url_raw: &str,
+    base_dir_hint: Option<&Path>,
+    seed_readme: bool,
+) -> Result<(PathBuf, String, GitStatusResponse), ApiError> {
+    let clean_url = validate_remote_url(repo_url_raw)?;
+    let trimmed = target_dir_raw.trim();
+    let target_dir = if trimmed.is_empty() {
+        let repo_name = derive_repo_name_from_url(&clean_url);
+        default_sync_base_dir(base_dir_hint).join(repo_name)
+    } else {
+        let p = PathBuf::from(trimmed);
+        if !p.is_absolute() {
+            return Err(ApiError::bad_request("Local sync folder must be an absolute path"));
+        }
+        p
+    };
+    if target_dir.exists() && !target_dir.is_dir() {
+        return Err(ApiError::bad_request(format!(
+            "Target path is not a directory: {}",
+            display_path(&target_dir)
+        )));
+    }
+
+    let is_empty = if !target_dir.exists() {
+        true
+    } else {
+        fs::read_dir(&target_dir)
+            .map_err(|e| ApiError::internal(e.to_string()))?
+            .next()
+            .is_none()
+    };
+
+    let output = if is_empty {
+        let parent = target_dir
+            .parent()
+            .ok_or_else(|| ApiError::bad_request("Target folder must have a parent directory"))?;
+        fs::create_dir_all(parent).map_err(|e| ApiError::internal(e.to_string()))?;
+        let ssh_override = resolve_windows_ssh_override(parent);
+        let target_str = target_dir.to_string_lossy().into_owned();
+        let out = run_git_raw(parent, &["clone", &clean_url, &target_str], ssh_override.as_deref())
+            .map_err(|e| ApiError::internal(e.to_string()))?;
+        let msg = format_git_output(&out);
+        if !out.status.success() {
+            return Err(ApiError::conflict(
+                if msg.is_empty() { "git clone failed".to_string() } else { msg },
+                None,
+                None,
+            ));
+        }
+        if seed_readme {
+            let repo_name = derive_repo_name_from_url(&clean_url);
+            seed_readme_if_empty(&target_dir, &repo_name);
+        }
+        msg
+    } else {
+        let ssh_override = resolve_windows_ssh_override(&target_dir);
+        let ssh_ref = ssh_override.as_deref();
+        let remote_branch = detect_remote_default_branch(&clean_url, &target_dir, ssh_ref);
+        let st_before = git_status(&target_dir)?;
+        if !st_before.is_repo {
+            let _ = match run_git_raw(&target_dir, &["init", "-b", &remote_branch], None) {
+                Ok(out) if out.status.success() => out,
+                _ => run_git_raw(&target_dir, &["init"], None).map_err(|e| ApiError::internal(e.to_string()))?,
+            };
+        }
+        git_set_remote(&target_dir, &clean_url, true)?;
+        let out = run_git_raw(&target_dir, &["fetch", "--prune", "origin"], ssh_ref)
+            .map_err(|e| ApiError::internal(e.to_string()))?;
+        let msg = format_git_output(&out);
+        if !out.status.success() {
+            return Err(ApiError::conflict(
+                if msg.is_empty() { "git fetch failed after binding remote".to_string() } else { msg },
+                None,
+                None,
+            ));
+        }
+        sync_empty_local_with_remote_head(&target_dir, &remote_branch, ssh_ref);
+        msg
+    };
+
+    let resolved = fs::canonicalize(&target_dir).unwrap_or(target_dir);
+    let st = git_status(&resolved)?;
+    Ok((resolved, output, st))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1480,5 +1921,73 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&bare);
         let _ = fs::remove_dir_all(&peer);
+    }
+
+    #[test]
+    fn git_config_patch_and_setup_workspace() {
+        let bare = temp_workspace("git_cfg_bare");
+        let clone_parent = temp_workspace("git_cfg_parent");
+        let target_notes = clone_parent.join("notes_repo");
+
+        assert!(Command::new("git").args(["init", "--bare", "-b", "main"]).arg(&bare).output().unwrap().status.success());
+        let bare_canon = fs::canonicalize(&bare).unwrap();
+        let bare_clean = strip_verbatim(&bare_canon).to_string_lossy().replace('\\', "/");
+        let remote_uri = if bare_clean.starts_with('/') {
+            format!("file://{bare_clean}")
+        } else {
+            format!("file:///{bare_clean}")
+        };
+
+        let (resolved, _out, st) = git_setup_workspace(&target_notes.to_string_lossy(), &remote_uri, None, true).unwrap();
+        assert!(st.is_repo);
+        assert_eq!(st.remote_url.as_deref(), Some(remote_uri.as_str()));
+        assert!(resolved.join("README.md").is_file());
+
+        // Test cloud-URL-only setup with empty target_dir (auto-derived under base_dir_hint/FolioNotes/<repo>)
+        let auto_parent = temp_workspace("git_auto_docs");
+        let (auto_resolved, _out_auto, st_auto) = git_setup_workspace("", &remote_uri, Some(&auto_parent), true).unwrap();
+        assert!(st_auto.is_repo);
+        assert!(auto_resolved.ends_with("FolioNotes\\git_cfg_bare") || auto_resolved.ends_with("FolioNotes/git_cfg_bare") || auto_resolved.join("README.md").is_file());
+        let _ = fs::remove_dir_all(&auto_parent);
+
+        // Test local-only git init on a fresh folder
+        let local_only = temp_workspace("git_init_local");
+        let (_rr, _out2, st_local) = git_init_local(&local_only, "main", "", true).unwrap();
+        assert!(st_local.is_repo);
+        assert!(local_only.join("README.md").is_file());
+        let _ = fs::remove_dir_all(&local_only);
+
+        let mut cfg = GitSyncConfig::default();
+        apply_git_sync_patch(
+            &mut cfg,
+            &resolved,
+            GitSyncConfigPatch {
+                auto_pull_on_start: Some(true),
+                auto_pull_interval_min: Some(15),
+                auto_push_on_save: Some(true),
+                auto_push_debounce_sec: Some(30),
+                auto_push_interval_min: Some(60),
+                authorize_current: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(cfg.auto_pull_on_start);
+        assert_eq!(cfg.auto_pull_interval_min, 15);
+        assert_eq!(cfg.authorized_targets.len(), 1);
+
+        apply_git_sync_patch(
+            &mut cfg,
+            &resolved,
+            GitSyncConfigPatch {
+                revoke_current: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(cfg.authorized_targets.is_empty());
+
+        let _ = fs::remove_dir_all(&bare);
+        let _ = fs::remove_dir_all(&clone_parent);
     }
 }

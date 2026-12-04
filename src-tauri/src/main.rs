@@ -10,11 +10,12 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use workspace::{
-    build_tree, create_entry, delete_entry, display_path, git_fetch, git_pull, git_push, git_set_remote,
-    git_status, read_file, read_raw_asset, rename_entry, save_file, search_workspace_files, stat_file,
-    to_posix_rel, upload_asset, ApiError, AssetUploadResponse, CreateResponse, DeleteResponse,
-    FileReadResponse, FileStatResponse, GitActionResponse, GitStatusResponse, RenameResponse, SaveResponse,
-    SearchHit, TreeNode,
+    apply_git_sync_patch, build_tree, create_entry, delete_entry, default_sync_base_dir, display_path,
+    git_fetch, git_init_local, git_pull, git_push, git_set_remote, git_setup_workspace, git_status,
+    normalize_git_sync_config, normalize_sync_target_key, read_file, read_raw_asset, rename_entry, save_file,
+    search_workspace_files, stat_file, to_posix_rel, upload_asset, ApiError, AssetUploadResponse,
+    CreateResponse, DeleteResponse, FileReadResponse, FileStatResponse, GitActionResponse, GitSetupResponse,
+    GitStatusResponse, GitSyncConfig, GitSyncConfigPatch, RenameResponse, SaveResponse, SearchHit, TreeNode,
 };
 
 struct AppState {
@@ -32,6 +33,8 @@ struct LauncherPrefs {
     #[serde(default)]
     recent_workspaces: Vec<String>,
     last_mode: Option<String>,
+    #[serde(default)]
+    git_sync: GitSyncConfig,
 }
 
 #[derive(Serialize)]
@@ -777,6 +780,157 @@ async fn api_git_set_remote(
 }
 
 #[tauri::command]
+fn api_git_get_config(app: AppHandle) -> Result<GitSyncConfig, String> {
+    let mut prefs = load_launcher_prefs(&app);
+    normalize_git_sync_config(&mut prefs.git_sync).map_err(String::from)?;
+    let docs_hint = app.path().document_dir().ok();
+    prefs.git_sync.default_sync_base_dir = display_path(&default_sync_base_dir(docs_hint.as_deref()));
+    Ok(prefs.git_sync)
+}
+
+#[tauri::command]
+async fn api_git_save_config(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    patch: GitSyncConfigPatch,
+) -> Result<GitSyncConfig, String> {
+    let root = state.root.lock().map_err(|e| ApiError::internal(e.to_string()).to_json_string())?.clone();
+    let mut prefs = load_launcher_prefs(&app);
+    let updated = tauri::async_runtime::spawn_blocking(move || -> Result<GitSyncConfig, ApiError> {
+        apply_git_sync_patch(&mut prefs.git_sync, &root, patch)?;
+        Ok(prefs.git_sync)
+    })
+    .await
+    .map_err(|e| ApiError::internal(e.to_string()).to_json_string())?
+    .map_err(String::from)?;
+
+    let mut prefs_to_save = load_launcher_prefs(&app);
+    prefs_to_save.git_sync = updated.clone();
+    save_launcher_prefs(&app, &prefs_to_save);
+    let mut resp = updated;
+    let docs_hint = app.path().document_dir().ok();
+    resp.default_sync_base_dir = display_path(&default_sync_base_dir(docs_hint.as_deref()));
+    Ok(resp)
+}
+
+#[tauri::command]
+async fn api_git_init(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    branch: Option<String>,
+    remote_url: Option<String>,
+    seed_readme: Option<bool>,
+) -> Result<GitSetupResponse, String> {
+    let root = state.root.lock().map_err(|e| ApiError::internal(e.to_string()).to_json_string())?.clone();
+    let branch_val = branch.unwrap_or_else(|| "main".to_string());
+    let url_val = remote_url.unwrap_or_default();
+    let seed = seed_readme.unwrap_or(false);
+    let url_for_cfg = url_val.clone();
+
+    let (repo_root, output, st) =
+        tauri::async_runtime::spawn_blocking(move || git_init_local(&root, &branch_val, &url_val, seed))
+            .await
+            .map_err(|e| ApiError::internal(e.to_string()).to_json_string())?
+            .map_err(String::from)?;
+
+    let mut prefs = load_launcher_prefs(&app);
+    if !url_for_cfg.trim().is_empty() {
+        prefs.git_sync.github_repo_url = st.remote_url.clone().unwrap_or_else(|| url_for_cfg.trim().to_string());
+        prefs.git_sync.sync_local_path = display_path(&repo_root);
+        if let (Some(ref rr), Some(ref ru)) = (st.repo_root.as_ref(), st.remote_url.as_ref()) {
+            let key = normalize_sync_target_key(Path::new(rr), ru);
+            if !prefs.git_sync.authorized_targets.contains(&key) {
+                prefs.git_sync.authorized_targets.push(key);
+            }
+        }
+        normalize_git_sync_config(&mut prefs.git_sync).map_err(String::from)?;
+        save_launcher_prefs(&app, &prefs);
+    }
+    let docs_hint = app.path().document_dir().ok();
+    prefs.git_sync.default_sync_base_dir = display_path(&default_sync_base_dir(docs_hint.as_deref()));
+
+    let root_str = display_path(&repo_root);
+    let rname = root_name_of(&repo_root);
+    let summary = if url_for_cfg.trim().is_empty() {
+        format!("Initialized local Git repository in {rname}")
+    } else {
+        format!("Initialized {rname} and connected {}", prefs.git_sync.github_repo_url)
+    };
+    Ok(GitSetupResponse {
+        ok: true,
+        action: "init".to_string(),
+        root: root_str,
+        root_name: rname,
+        summary,
+        output,
+        config: prefs.git_sync,
+        status: st,
+    })
+}
+
+#[tauri::command]
+async fn api_git_setup_workspace(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    target_dir: Option<String>,
+    repo_url: String,
+    switch_workspace: Option<bool>,
+    seed_readme: Option<bool>,
+) -> Result<GitSetupResponse, String> {
+    let dir_clone = target_dir.unwrap_or_default();
+    let url_clone = repo_url.clone();
+    let docs_hint = app.path().document_dir().ok();
+    let seed = seed_readme.unwrap_or(true);
+    let (resolved, output, st) = tauri::async_runtime::spawn_blocking(move || {
+        git_setup_workspace(&dir_clone, &url_clone, docs_hint.as_deref(), seed)
+    })
+    .await
+    .map_err(|e| ApiError::internal(e.to_string()).to_json_string())?
+    .map_err(String::from)?;
+
+    if switch_workspace.unwrap_or(true) {
+        {
+            let mut guard = state.root.lock().map_err(|e| ApiError::internal(e.to_string()).to_json_string())?;
+            *guard = resolved.clone();
+        }
+        if let Ok(mut init_guard) = state.initial_file.lock() {
+            *init_guard = None;
+        }
+        if let Ok(mut nano_guard) = state.nano_file.lock() {
+            *nano_guard = None;
+        }
+        record_workspace_pref(&app, &resolved, None);
+    }
+
+    let mut prefs = load_launcher_prefs(&app);
+    prefs.git_sync.github_repo_url = st.remote_url.clone().unwrap_or_else(|| repo_url.trim().to_string());
+    prefs.git_sync.sync_local_path = display_path(&resolved);
+    if let (Some(ref rr), Some(ref ru)) = (st.repo_root.as_ref(), st.remote_url.as_ref()) {
+        let key = normalize_sync_target_key(Path::new(rr), ru);
+        if !prefs.git_sync.authorized_targets.contains(&key) {
+            prefs.git_sync.authorized_targets.push(key);
+        }
+    }
+    normalize_git_sync_config(&mut prefs.git_sync).map_err(String::from)?;
+    save_launcher_prefs(&app, &prefs);
+    let docs_hint2 = app.path().document_dir().ok();
+    prefs.git_sync.default_sync_base_dir = display_path(&default_sync_base_dir(docs_hint2.as_deref()));
+
+    let root_str = display_path(&resolved);
+    let rname = root_name_of(&resolved);
+    Ok(GitSetupResponse {
+        ok: true,
+        action: "setup".to_string(),
+        root: root_str,
+        root_name: rname.clone(),
+        summary: format!("Connected {rname} to {}", prefs.git_sync.github_repo_url),
+        output,
+        config: prefs.git_sync,
+        status: st,
+    })
+}
+
+#[tauri::command]
 async fn api_hibernate(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     state.allow_exit.store(false, Ordering::SeqCst);
     close_all_windows_to_hibernate(&app);
@@ -1118,6 +1272,10 @@ fn main() {
             api_git_pull,
             api_git_push,
             api_git_set_remote,
+            api_git_get_config,
+            api_git_save_config,
+            api_git_init,
+            api_git_setup_workspace,
             api_hibernate,
             api_set_hibernate_on_close,
             api_open_external,

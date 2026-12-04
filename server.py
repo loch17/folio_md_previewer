@@ -529,6 +529,331 @@ def git_set_remote_workspace(root: Path, url: str, init_if_needed: bool = True) 
     return {"ok": True, "status": get_git_status(root)}
 
 
+def _folio_config_dir() -> Path:
+    env_dir = os.environ.get("FOLIO_CONFIG_DIR", "").strip()
+    if env_dir:
+        return Path(env_dir).expanduser().resolve()
+    if os.name == "nt":
+        base = os.environ.get("APPDATA") or os.environ.get("USERPROFILE") or str(Path.home())
+        return Path(base) / "com.edgeai.folio"
+    return Path.home() / ".config" / "folio"
+
+
+def default_sync_base_dir() -> Path:
+    env_dir = os.environ.get("FOLIO_NOTES_DIR", "").strip()
+    if env_dir:
+        return Path(env_dir).expanduser().resolve()
+    if os.name == "nt":
+        base = os.environ.get("USERPROFILE") or str(Path.home())
+        docs = Path(base) / "Documents"
+        return (docs if docs.is_dir() else Path(base)) / "FolioNotes"
+    return Path.home() / "Documents" / "FolioNotes"
+
+
+def derive_repo_name_from_url(repo_url: str) -> str:
+    s = (repo_url or "").strip().rstrip("/")
+    if s.endswith(".git"):
+        s = s[:-4]
+    tail = re.split(r"[/:]", s)[-1] if s else ""
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "-", tail).strip("._-")
+    if not cleaned or cleaned in (".", ".."):
+        return "folio-notes"
+    return cleaned[:64]
+
+
+def _validate_branch_name(raw_branch: str) -> str:
+    b = (raw_branch or "main").strip() or "main"
+    if b.startswith("-") or b.startswith("/") or ".." in b or not re.match(r"^[A-Za-z0-9._/-]{1,64}$", b):
+        raise ValueError("Invalid Git branch name")
+    return b
+
+
+def _normalize_sync_target_key(repo_root: Path | str, remote_url: str) -> str:
+    raw_path = str(repo_root).strip()
+    try:
+        norm_path = Path(raw_path).resolve().as_posix()
+    except OSError:
+        norm_path = raw_path.replace("\\", "/")
+    if os.name == "nt":
+        norm_path = norm_path.lower()
+    return f"{norm_path}::{(remote_url or '').strip()}"
+
+
+def _default_git_sync_config() -> dict[str, Any]:
+    return {
+        "github_repo_url": "",
+        "sync_local_path": "",
+        "authorized_targets": [],
+        "auto_pull_on_start": False,
+        "auto_pull_interval_min": 0,
+        "auto_push_on_save": False,
+        "auto_push_debounce_sec": 10,
+        "auto_push_interval_min": 0,
+        "commit_message_template": "docs(folio): sync workspace ({datetime})",
+    }
+
+
+def _normalize_git_sync_config(raw: dict[str, Any] | None) -> dict[str, Any]:
+    cfg = _default_git_sync_config()
+    if not isinstance(raw, dict):
+        return cfg
+    if isinstance(raw.get("github_repo_url"), str):
+        url_candidate = raw["github_repo_url"].strip()
+        cfg["github_repo_url"] = validate_remote_url(url_candidate) if url_candidate else ""
+    if isinstance(raw.get("sync_local_path"), str):
+        cfg["sync_local_path"] = raw["sync_local_path"].strip()
+    targets = raw.get("authorized_targets")
+    if isinstance(targets, list):
+        seen: list[str] = []
+        for item in targets:
+            s = str(item or "").strip()
+            if s and "::" in s and s not in seen:
+                seen.append(s)
+        cfg["authorized_targets"] = seen[:32]
+    cfg["auto_pull_on_start"] = bool(raw.get("auto_pull_on_start", False))
+    try:
+        cfg["auto_pull_interval_min"] = max(0, min(1440, int(raw.get("auto_pull_interval_min", 0))))
+    except (TypeError, ValueError):
+        cfg["auto_pull_interval_min"] = 0
+    cfg["auto_push_on_save"] = bool(raw.get("auto_push_on_save", False))
+    try:
+        cfg["auto_push_debounce_sec"] = max(2, min(600, int(raw.get("auto_push_debounce_sec", 10))))
+    except (TypeError, ValueError):
+        cfg["auto_push_debounce_sec"] = 10
+    try:
+        cfg["auto_push_interval_min"] = max(0, min(1440, int(raw.get("auto_push_interval_min", 0))))
+    except (TypeError, ValueError):
+        cfg["auto_push_interval_min"] = 0
+    tmpl = raw.get("commit_message_template")
+    if isinstance(tmpl, str) and tmpl.strip():
+        cfg["commit_message_template"] = tmpl.strip()[:200]
+    return cfg
+
+
+def load_git_sync_config() -> dict[str, Any]:
+    path = _folio_config_dir() / "git_sync_config.json"
+    if not path.is_file():
+        cfg = _default_git_sync_config()
+    else:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            cfg = _normalize_git_sync_config(data)
+        except Exception:
+            cfg = _default_git_sync_config()
+    cfg["default_sync_base_dir"] = str(default_sync_base_dir())
+    return cfg
+
+
+def save_git_sync_config(cfg: dict[str, Any]) -> dict[str, Any]:
+    normalized = _normalize_git_sync_config(cfg)
+    cfg_dir = _folio_config_dir()
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(cfg_dir / "git_sync_config.json", json.dumps(normalized, indent=2, ensure_ascii=False))
+    normalized["default_sync_base_dir"] = str(default_sync_base_dir())
+    return normalized
+
+
+def update_git_sync_config(root: Path, patch: dict[str, Any]) -> dict[str, Any]:
+    current = load_git_sync_config()
+    for key in (
+        "github_repo_url",
+        "sync_local_path",
+        "authorized_targets",
+        "auto_pull_on_start",
+        "auto_pull_interval_min",
+        "auto_push_on_save",
+        "auto_push_debounce_sec",
+        "auto_push_interval_min",
+        "commit_message_template",
+    ):
+        if key in patch:
+            current[key] = patch[key]
+
+    if patch.get("authorize_current") or patch.get("revoke_current"):
+        st = get_git_status(root)
+        if not st.get("is_repo") or not st.get("remote_url"):
+            raise ValueError("Current workspace does not have a Git remote to authorize")
+        key = _normalize_sync_target_key(st["repo_root"], st["remote_url"])
+        targets = list(current.get("authorized_targets", []))
+        if patch.get("authorize_current") and key not in targets:
+            targets.append(key)
+        if patch.get("revoke_current"):
+            targets = [t for t in targets if t != key]
+        current["authorized_targets"] = targets
+
+    return save_git_sync_config(current)
+
+
+def _seed_readme_if_empty(target_dir: Path, title: str) -> bool:
+    """Create a starter README.md only when target_dir contains no non-.git files."""
+    try:
+        entries = [p for p in target_dir.iterdir() if p.name != ".git"]
+    except OSError:
+        return False
+    if entries:
+        return False
+    readme = target_dir / "README.md"
+    atomic_write_text(readme, f"# {title}\n\nInitialized with Folio.\n")
+    return True
+
+
+def _detect_remote_default_branch(repo_url: str, cwd: Path) -> str:
+    proc = _run_git(cwd, ["ls-remote", "--symref", repo_url, "HEAD"], timeout=20)
+    if proc.returncode == 0:
+        for line in proc.stdout.splitlines():
+            m = re.match(r"^ref:\s+refs/heads/(\S+)\s+HEAD$", line.strip())
+            if m:
+                return m.group(1)
+    return "main"
+
+
+def _sync_empty_local_with_remote_head(repo_root: Path, branch_hint: str) -> None:
+    """If local repo has no commits yet and working tree is clean, fast-forward to remote branch."""
+    head_chk = _run_git(repo_root, ["rev-parse", "--verify", "HEAD"], timeout=10)
+    if head_chk.returncode == 0:
+        return
+    st_chk = _run_git(repo_root, ["status", "--porcelain"], timeout=10)
+    if st_chk.returncode != 0 or st_chk.stdout.strip():
+        return
+    for candidate in (branch_hint, "main", "master"):
+        ref_chk = _run_git(repo_root, ["rev-parse", "--verify", f"refs/remotes/origin/{candidate}"], timeout=10)
+        if ref_chk.returncode == 0:
+            _run_git(repo_root, ["checkout", "-B", candidate, "--track", f"origin/{candidate}"], timeout=15)
+            return
+
+
+def git_init_local_workspace(
+    root: Path,
+    branch: str = "main",
+    remote_url: str = "",
+    seed_readme: bool = False,
+) -> dict[str, Any]:
+    """Initialize a local Git repository in root, optionally bind origin & authorize for Folio sync."""
+    if shutil.which("git") is None:
+        raise GitCommandError("git executable not found in PATH")
+    clean_branch = _validate_branch_name(branch)
+    clean_url = validate_remote_url(remote_url) if (remote_url or "").strip() else ""
+
+    status = get_git_status(root)
+    repo_root = root.resolve()
+    outputs: list[str] = []
+
+    if not status.get("is_repo"):
+        init_proc = _run_git(repo_root, ["init", "-b", clean_branch], timeout=15)
+        if init_proc.returncode != 0:
+            init_proc = _run_git(repo_root, ["init"], timeout=15)
+        if init_proc.returncode != 0:
+            raise GitCommandError(_format_git_output(init_proc) or "git init failed")
+        if _format_git_output(init_proc):
+            outputs.append(_format_git_output(init_proc))
+    else:
+        repo_root = Path(status["repo_root"])
+
+    if clean_url:
+        git_set_remote_workspace(repo_root, clean_url, init_if_needed=False)
+        fetch_proc = _run_git(repo_root, ["fetch", "--prune", "origin"], timeout=60)
+        if fetch_proc.returncode != 0:
+            raise GitCommandError(_format_git_output(fetch_proc) or "git fetch failed after binding remote")
+        if _format_git_output(fetch_proc):
+            outputs.append(_format_git_output(fetch_proc))
+        remote_branch = _detect_remote_default_branch(clean_url, repo_root)
+        _sync_empty_local_with_remote_head(repo_root, remote_branch)
+
+    if seed_readme:
+        _seed_readme_if_empty(repo_root, repo_root.name or "Folio Notes")
+
+    st = get_git_status(repo_root)
+    cfg = load_git_sync_config()
+    if clean_url and st.get("is_repo") and st.get("remote_url"):
+        cfg["github_repo_url"] = clean_url
+        cfg["sync_local_path"] = str(repo_root)
+        key = _normalize_sync_target_key(st["repo_root"], st["remote_url"])
+        if key not in cfg["authorized_targets"]:
+            cfg["authorized_targets"].append(key)
+        cfg = save_git_sync_config(cfg)
+
+    return {
+        "ok": True,
+        "action": "init",
+        "summary": f"Initialized Git repository in {repo_root.name or repo_root}" + (f" ({clean_url})" if clean_url else ""),
+        "output": "\n".join(outputs),
+        "config": cfg,
+        "status": st,
+    }
+
+
+def git_setup_workspace(
+    target_dir_raw: str,
+    repo_url_raw: str,
+    switch_cb: Any = None,
+    seed_readme: bool = True,
+) -> dict[str, Any]:
+    """Clone or bind a GitHub repository into target_dir (or auto-derived default folder), authorize it, and switch workspace."""
+    if shutil.which("git") is None:
+        raise GitCommandError("git executable not found in PATH")
+    clean_url = validate_remote_url(repo_url_raw)
+    raw_dir = (target_dir_raw or "").strip()
+    if not raw_dir:
+        repo_name = derive_repo_name_from_url(clean_url)
+        target_dir = default_sync_base_dir() / repo_name
+    else:
+        target_dir = Path(raw_dir).expanduser()
+        if not target_dir.is_absolute():
+            raise ValueError("Local sync folder must be an absolute path")
+
+    if target_dir.exists() and not target_dir.is_dir():
+        raise ValueError(f"Target path is not a directory: {target_dir}")
+
+    is_empty = (not target_dir.exists()) or (not any(target_dir.iterdir()))
+    if is_empty:
+        target_dir.parent.mkdir(parents=True, exist_ok=True)
+        env = _git_subprocess_env(target_dir.parent)
+        clone_proc = _run_git(target_dir.parent, ["clone", clean_url, str(target_dir)], timeout=60, env=env)
+        if clone_proc.returncode != 0:
+            raise GitCommandError(_format_git_output(clone_proc) or "git clone failed")
+        output = _format_git_output(clone_proc)
+        if seed_readme:
+            _seed_readme_if_empty(target_dir, derive_repo_name_from_url(clean_url))
+    else:
+        remote_branch = _detect_remote_default_branch(clean_url, target_dir)
+        st_before = get_git_status(target_dir)
+        if not st_before.get("is_repo"):
+            init_proc = _run_git(target_dir, ["init", "-b", remote_branch], timeout=15)
+            if init_proc.returncode != 0:
+                _run_git(target_dir, ["init"], timeout=15)
+        git_set_remote_workspace(target_dir, clean_url, init_if_needed=True)
+        fetch_proc = _run_git(target_dir, ["fetch", "--prune", "origin"], timeout=60)
+        if fetch_proc.returncode != 0:
+            raise GitCommandError(_format_git_output(fetch_proc) or "git fetch failed after binding remote")
+        _sync_empty_local_with_remote_head(target_dir, remote_branch)
+        output = _format_git_output(fetch_proc)
+
+    resolved = target_dir.resolve()
+    if switch_cb is not None:
+        switch_cb(resolved)
+
+    st = get_git_status(resolved)
+    cfg = load_git_sync_config()
+    cfg["github_repo_url"] = clean_url
+    cfg["sync_local_path"] = str(resolved)
+    if st.get("is_repo") and st.get("remote_url"):
+        key = _normalize_sync_target_key(st["repo_root"], st["remote_url"])
+        if key not in cfg["authorized_targets"]:
+            cfg["authorized_targets"].append(key)
+    saved_cfg = save_git_sync_config(cfg)
+
+    return {
+        "ok": True,
+        "action": "setup",
+        "root": str(resolved),
+        "root_name": resolved.name or str(resolved),
+        "summary": f"Connected {resolved.name or resolved} to {clean_url}",
+        "output": output,
+        "config": saved_cfg,
+        "status": st,
+    }
+
+
 class WorkspaceHTTPServer(ThreadingHTTPServer):
     """Threaded HTTP server carrying thread-safe mutable workspace root."""
 
@@ -711,6 +1036,8 @@ class MdPreviewerHandler(SimpleHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, {"query": q, "results": results})
             elif parsed.path == "/api/git/status":
                 self._send_json(HTTPStatus.OK, get_git_status(root))
+            elif parsed.path == "/api/git/config":
+                self._send_json(HTTPStatus.OK, load_git_sync_config())
             else:
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Unknown API endpoint: {parsed.path}"})
         except Exception as exc:
@@ -822,6 +1149,26 @@ class MdPreviewerHandler(SimpleHTTPRequestHandler):
                 url = str(body.get("url", ""))
                 init_if_needed = bool(body.get("init_if_needed", True))
                 self._send_json(HTTPStatus.OK, git_set_remote_workspace(root, url=url, init_if_needed=init_if_needed))
+            elif parsed.path == "/api/git/config":
+                self._send_json(HTTPStatus.OK, update_git_sync_config(root, body))
+            elif parsed.path == "/api/git/init":
+                branch = str(body.get("branch", "main"))
+                remote_url = str(body.get("remote_url", ""))
+                seed_readme = bool(body.get("seed_readme", False))
+                self._send_json(
+                    HTTPStatus.OK,
+                    git_init_local_workspace(root, branch=branch, remote_url=remote_url, seed_readme=seed_readme),
+                )
+            elif parsed.path == "/api/git/setup":
+                target_dir = str(body.get("target_dir", ""))
+                repo_url = str(body.get("repo_url", ""))
+                should_switch = bool(body.get("switch_workspace", True))
+                seed_readme = bool(body.get("seed_readme", True))
+                cb = srv.set_root if should_switch else None
+                self._send_json(
+                    HTTPStatus.OK,
+                    git_setup_workspace(target_dir, repo_url, switch_cb=cb, seed_readme=seed_readme),
+                )
             else:
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Unknown API endpoint: {parsed.path}"})
         except Exception as exc:

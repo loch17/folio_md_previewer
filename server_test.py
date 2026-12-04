@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -19,6 +20,12 @@ from server import create_server, resolve_safe_path
 class ServerApiTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
+        self.cfg_tmp = tempfile.TemporaryDirectory()
+        self.notes_tmp = tempfile.TemporaryDirectory()
+        self._prev_cfg_dir = os.environ.get("FOLIO_CONFIG_DIR")
+        self._prev_notes_dir = os.environ.get("FOLIO_NOTES_DIR")
+        os.environ["FOLIO_CONFIG_DIR"] = self.cfg_tmp.name
+        os.environ["FOLIO_NOTES_DIR"] = self.notes_tmp.name
         self.root = Path(self.tmp.name).resolve()
         (self.root / "readme.md").write_text("# Root Doc\n\nHello workspace\n", encoding="utf-8")
         (self.root / "notes").mkdir()
@@ -34,6 +41,16 @@ class ServerApiTests(unittest.TestCase):
         self.server.server_close()
         self.thread.join(timeout=3)
         self.tmp.cleanup()
+        self.cfg_tmp.cleanup()
+        self.notes_tmp.cleanup()
+        if self._prev_cfg_dir is None:
+            os.environ.pop("FOLIO_CONFIG_DIR", None)
+        else:
+            os.environ["FOLIO_CONFIG_DIR"] = self._prev_cfg_dir
+        if self._prev_notes_dir is None:
+            os.environ.pop("FOLIO_NOTES_DIR", None)
+        else:
+            os.environ["FOLIO_NOTES_DIR"] = self._prev_notes_dir
 
     def request(
         self,
@@ -231,6 +248,88 @@ class ServerApiTests(unittest.TestCase):
             res_pull = json.loads(raw.decode("utf-8"))
             self.assertEqual(res_pull["status"]["behind"], 0)
             self.assertTrue((self.root / "from_peer.md").is_file())
+
+    def test_git_config_auth_and_setup_clone(self) -> None:
+        with tempfile.TemporaryDirectory() as remote_tmp, tempfile.TemporaryDirectory() as notes_parent:
+            bare_dir = Path(remote_tmp) / "notes.git"
+            subprocess.run(["git", "init", "--bare", "-b", "main", str(bare_dir)], check=True, capture_output=True)
+            remote_uri = bare_dir.resolve().as_uri()
+
+            # Read default config
+            status, raw, _ = self.request("GET", "/api/git/config")
+            self.assertEqual(status, 200)
+            cfg0 = json.loads(raw.decode("utf-8"))
+            self.assertFalse(cfg0["auto_pull_on_start"])
+            self.assertEqual(cfg0["authorized_targets"], [])
+
+            # Update auto-sync trigger settings
+            status, raw, _ = self.request(
+                "POST",
+                "/api/git/config",
+                {
+                    "auto_pull_on_start": True,
+                    "auto_pull_interval_min": 15,
+                    "auto_push_on_save": True,
+                    "auto_push_debounce_sec": 30,
+                    "auto_push_interval_min": 60,
+                    "commit_message_template": "notes: {datetime} ({file})",
+                },
+            )
+            self.assertEqual(status, 200)
+            cfg1 = json.loads(raw.decode("utf-8"))
+            self.assertTrue(cfg1["auto_pull_on_start"])
+            self.assertEqual(cfg1["auto_pull_interval_min"], 15)
+            self.assertTrue(cfg1["auto_push_on_save"])
+            self.assertEqual(cfg1["auto_push_debounce_sec"], 30)
+            self.assertEqual(cfg1["auto_push_interval_min"], 60)
+
+            # Setup/clone dedicated notes folder and auto-switch + authorize
+            notes_dir = Path(notes_parent) / "my_notes"
+            status, raw, _ = self.request(
+                "POST",
+                "/api/git/setup",
+                {"target_dir": str(notes_dir), "repo_url": remote_uri, "switch_workspace": True},
+            )
+            self.assertEqual(status, 200)
+            setup_res = json.loads(raw.decode("utf-8"))
+            self.assertEqual(Path(setup_res["root"]).resolve(), notes_dir.resolve())
+            self.assertEqual(setup_res["config"]["github_repo_url"], remote_uri)
+            self.assertEqual(len(setup_res["config"]["authorized_targets"]), 1)
+
+            # Revoke current workspace authorization
+            status, raw, _ = self.request("POST", "/api/git/config", {"revoke_current": True})
+            self.assertEqual(status, 200)
+            cfg2 = json.loads(raw.decode("utf-8"))
+            self.assertEqual(cfg2["authorized_targets"], [])
+
+    def test_git_init_local_and_cloud_only_auto_setup(self) -> None:
+        with tempfile.TemporaryDirectory() as remote_tmp:
+            bare_dir = Path(remote_tmp) / "cloud-vault.git"
+            subprocess.run(["git", "init", "--bare", "-b", "main", str(bare_dir)], check=True, capture_output=True)
+            remote_uri = bare_dir.resolve().as_uri()
+
+            # 1) Initialize local Git repository in current workspace without remote
+            status, raw, _ = self.request("POST", "/api/git/init", {"branch": "main"})
+            self.assertEqual(status, 200)
+            init_res = json.loads(raw.decode("utf-8"))
+            self.assertTrue(init_res["status"]["is_repo"])
+            self.assertEqual(init_res["status"]["branch"], "main")
+            self.assertIsNone(init_res["status"]["remote_url"])
+
+            # 2) Cloud-URL-only setup (target_dir omitted) auto-creates folder under FOLIO_NOTES_DIR and seeds README.md
+            status, raw, _ = self.request(
+                "POST",
+                "/api/git/setup",
+                {"repo_url": remote_uri, "switch_workspace": True, "seed_readme": True},
+            )
+            self.assertEqual(status, 200)
+            auto_res = json.loads(raw.decode("utf-8"))
+            expected_dir = (Path(self.notes_tmp.name) / "cloud-vault").resolve()
+            self.assertEqual(Path(auto_res["root"]).resolve(), expected_dir)
+            self.assertTrue((expected_dir / ".git").exists())
+            self.assertTrue((expected_dir / "README.md").is_file())
+            self.assertEqual(auto_res["config"]["sync_local_path"], str(expected_dir))
+            self.assertEqual(len(auto_res["config"]["authorized_targets"]), 1)
 
 
 if __name__ == "__main__":

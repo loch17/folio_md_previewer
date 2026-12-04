@@ -114,6 +114,7 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
     editor: 'Editor',
     typography: 'Typography',
     themes: 'Appearance',
+    git: 'Git & Sync',
     shortcuts: 'Commands',
   };
 
@@ -156,6 +157,19 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
       busy: false,
       lastOutput: '',
       lastFocusRefreshAt: 0,
+      lastAutoSyncText: '',
+    },
+    gitConfig: {
+      github_repo_url: '',
+      sync_local_path: '',
+      authorized_targets: [],
+      auto_pull_on_start: false,
+      auto_pull_interval_min: 0,
+      auto_push_on_save: false,
+      auto_push_debounce_sec: 10,
+      auto_push_interval_min: 0,
+      commit_message_template: 'docs(folio): sync workspace ({datetime})',
+      default_sync_base_dir: '',
     },
   };
 
@@ -168,8 +182,24 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
   let statPollTimer = null;
   let paletteItems = [];
   let paletteSelectedIdx = 0;
+  let autoPullTimer = null;
+  let autoPushTimer = null;
+  let autoPushSaveTimer = null;
+  let lastAutoPullWorkspaceKey = '';
+  let gitLocalPathEdited = false;
+  let gitLocalPathLastRoot = '';
 
   const $ = (id) => document.getElementById(id);
+
+  function setChecked(id, val) {
+    const el = $(id);
+    if (el) el.checked = Boolean(val);
+  }
+
+  function setValue(id, val) {
+    const el = $(id);
+    if (el) el.value = String(val);
+  }
 
   function showToast(message, type = 'info', duration = 2600) {
     const container = $('toast-container');
@@ -231,8 +261,6 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
 
   function syncSettingsUi() {
     const s = state.settings;
-    const setChecked = (id, val) => { const el = $(id); if (el) el.checked = Boolean(val); };
-    const setValue = (id, val) => { const el = $(id); if (el) el.value = String(val); };
 
     setValue('setting-default-view', s.defaultViewMode);
     setChecked('setting-autosave', s.autosave);
@@ -745,6 +773,7 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
       hideDiskChangeBanner();
       showToast(`Saved ${state.currentPath}`, 'success');
       refreshGitStatus();
+      scheduleAutoPushOnSave();
     } catch (err) {
       if (err.status === 409) {
         showDiskChangeBanner('File modified on disk externally. Choose Overwrite or Reload.');
@@ -951,7 +980,8 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
       state.diskMtime = null;
       await refreshTree();
       showToast(`Workspace switched to ${res.root}`, 'success');
-      refreshGitStatus();
+      await refreshGitStatus(true);
+      triggerStartupAutoPullIfNeeded();
     } catch (err) {
       showToast(`Switch failed: ${err.message}`, 'error');
     }
@@ -1628,6 +1658,8 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
 
     if (targetTab === 'shortcuts') {
       renderSettingsCommandList($('settings-cmd-filter')?.value || '');
+    } else if (targetTab === 'git') {
+      syncGitConfigUi();
     }
   }
 
@@ -1643,6 +1675,7 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
   function closeSettings() {
     const modal = $('settings-modal');
     if (modal) modal.hidden = true;
+    gitLocalPathEdited = false;
   }
 
   function loadSampleDraft() {
@@ -1736,6 +1769,242 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
   }
 
   // --- Git & GitHub Sync ---
+  const IS_WINDOWS_CLIENT = typeof navigator !== 'undefined' && /win/i.test(navigator.platform || navigator.userAgent || '');
+
+  function normalizeTargetKey(repoRoot, remoteUrl) {
+    let norm = String(repoRoot || '').trim().replace(/\\/g, '/').replace(/\/+$/, '');
+    if (IS_WINDOWS_CLIENT) norm = norm.toLowerCase();
+    return `${norm}::${String(remoteUrl || '').trim()}`;
+  }
+
+  function isCurrentWorkspaceAuthorized() {
+    const g = state.git;
+    if (!g.isRepo || !g.remoteUrl || !g.repoRoot) return false;
+    const key = normalizeTargetKey(g.repoRoot, g.remoteUrl);
+    return Array.isArray(state.gitConfig.authorized_targets) && state.gitConfig.authorized_targets.includes(key);
+  }
+
+  function formatCommitMessage(customMessage = '') {
+    const cleaned = String(customMessage || '').trim();
+    if (cleaned) return cleaned;
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const date = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+    const time = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+    const datetime = `${date} ${time}`;
+    const file = state.currentName || state.currentPath || 'workspace';
+    const tmpl = state.gitConfig.commit_message_template || 'docs(folio): sync workspace ({datetime})';
+    return tmpl
+      .replace(/\{datetime\}/g, datetime)
+      .replace(/\{date\}/g, date)
+      .replace(/\{time\}/g, time)
+      .replace(/\{file\}/g, file);
+  }
+
+  function describeAutoSyncSummary() {
+    const c = state.gitConfig;
+    const parts = [];
+    if (c.auto_pull_on_start) parts.push('Pull on start');
+    if (c.auto_pull_interval_min > 0) parts.push(`Pull / ${c.auto_pull_interval_min}m`);
+    if (c.auto_push_on_save) parts.push(`Push on save (${c.auto_push_debounce_sec}s)`);
+    if (c.auto_push_interval_min > 0) parts.push(`Push / ${c.auto_push_interval_min}m`);
+    if (parts.length === 0) return 'Off (manual sync only)';
+    return state.git.lastAutoSyncText ? `${parts.join(' · ')} (${state.git.lastAutoSyncText})` : parts.join(' · ');
+  }
+
+  function applyGitConfig(cfg) {
+    if (!cfg || typeof cfg !== 'object') return;
+    state.gitConfig = {
+      github_repo_url: cfg.github_repo_url || '',
+      sync_local_path: cfg.sync_local_path || '',
+      authorized_targets: Array.isArray(cfg.authorized_targets) ? cfg.authorized_targets : [],
+      auto_pull_on_start: Boolean(cfg.auto_pull_on_start),
+      auto_pull_interval_min: Number(cfg.auto_pull_interval_min || 0),
+      auto_push_on_save: Boolean(cfg.auto_push_on_save),
+      auto_push_debounce_sec: Number(cfg.auto_push_debounce_sec || 10),
+      auto_push_interval_min: Number(cfg.auto_push_interval_min || 0),
+      commit_message_template: cfg.commit_message_template || 'docs(folio): sync workspace ({datetime})',
+      default_sync_base_dir: cfg.default_sync_base_dir || state.gitConfig.default_sync_base_dir || '',
+    };
+    syncGitConfigUi();
+    renderGitUi();
+    rescheduleGitAutoSync();
+  }
+
+  function deriveRepoNameFromUrl(url) {
+    const clean = String(url || '').trim().replace(/\/+$/, '').replace(/\.git$/i, '');
+    if (!clean) return 'folio-notes';
+    const tail = clean.split(/[/:]/).pop() || '';
+    const sanitized = tail.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[._-]+|[._-]+$/g, '');
+    return sanitized ? sanitized.slice(0, 64) : 'folio-notes';
+  }
+
+  function normalizeFsPath(p) {
+    let clean = String(p || '').trim().replace(/[\\/]+/g, '/').replace(/\/+$/, '');
+    if (clean.startsWith('//?/')) clean = clean.slice(4);
+    return IS_WINDOWS_CLIENT ? clean.toLowerCase() : clean;
+  }
+
+  function isSameWorkspacePath(a, b) {
+    const na = normalizeFsPath(a);
+    const nb = normalizeFsPath(b);
+    return Boolean(na && nb && na === nb);
+  }
+
+  function updateAutoLocalPathHint() {
+    const repoUrl = ($('git-cfg-repo-url')?.value || '').trim();
+    const baseDir = state.gitConfig.default_sync_base_dir;
+    const pathInput = $('git-cfg-local-path');
+    const currentPathVal = (pathInput?.value || '').trim();
+    const hintEl = $('git-cfg-auto-path-hint');
+    const sep = IS_WINDOWS_CLIENT ? '\\' : '/';
+    const autoTarget = baseDir
+      ? `${baseDir.replace(/[\\/]+$/, '')}${sep}${deriveRepoNameFromUrl(repoUrl)}`
+      : '';
+    if (pathInput) {
+      pathInput.placeholder = autoTarget ? `Auto: ${autoTarget}` : 'Current workspace folder';
+    }
+    if (hintEl) {
+      if (!currentPathVal) {
+        hintEl.textContent = autoTarget && repoUrl
+          ? `Leave blank to auto-initialize at: ${autoTarget}`
+          : 'Leave blank to auto-create under your default FolioNotes folder from the GitHub URL';
+      } else if (isSameWorkspacePath(currentPathVal, state.workspaceRoot)) {
+        hintEl.textContent = 'Pre-filled with current workspace folder (edit or clear to initialize another directory).';
+      } else {
+        hintEl.textContent = 'Target folder for initialization/connection (you will be asked to confirm switching after setup).';
+      }
+    }
+  }
+
+  async function loadGitConfig() {
+    if (!state.serverMode || !global.MdApi?.gitGetConfig) return state.gitConfig;
+    try {
+      const cfg = await global.MdApi.gitGetConfig();
+      applyGitConfig(cfg);
+      return state.gitConfig;
+    } catch (err) {
+      console.error('[Folio] Failed to load Git config:', err);
+      return state.gitConfig;
+    }
+  }
+
+  async function saveGitConfig(patch = {}, silent = false) {
+    if (!state.serverMode || !global.MdApi?.gitSaveConfig) {
+      throw new Error('Git configuration requires Desktop mode or server.py');
+    }
+    const cfg = await global.MdApi.gitSaveConfig(patch);
+    applyGitConfig(cfg);
+    if (!silent) showToast('GitHub sync configuration saved', 'success');
+    return state.gitConfig;
+  }
+
+  function syncGitConfigUi() {
+    const c = state.gitConfig;
+    const g = state.git;
+    if (gitLocalPathLastRoot !== (state.workspaceRoot || '')) {
+      gitLocalPathLastRoot = state.workspaceRoot || '';
+      gitLocalPathEdited = false;
+    }
+    const repoInput = $('git-cfg-repo-url');
+    if (repoInput && document.activeElement !== repoInput) repoInput.value = c.github_repo_url || '';
+    const pathInput = $('git-cfg-local-path');
+    if (pathInput && document.activeElement !== pathInput && !gitLocalPathEdited) {
+      pathInput.value = state.workspaceRoot || c.sync_local_path || '';
+    }
+    const pickBtn = $('btn-git-pick-folder');
+    if (pickBtn) pickBtn.hidden = !state.desktopMode;
+    const setupBtn = $('btn-git-cfg-setup');
+    if (setupBtn) {
+      setupBtn.disabled = g.busy;
+      setupBtn.textContent = g.busy ? 'Connecting…' : 'Init & Connect';
+    }
+
+    setChecked('git-cfg-auto-pull-start', c.auto_pull_on_start);
+    setValue('git-cfg-auto-pull-interval', String(c.auto_pull_interval_min || 0));
+    setChecked('git-cfg-auto-push-save', c.auto_push_on_save);
+    setValue('git-cfg-auto-push-debounce', String(c.auto_push_debounce_sec || 10));
+    setValue('git-cfg-auto-push-interval', String(c.auto_push_interval_min || 0));
+    const tmplInput = $('git-cfg-commit-template');
+    if (tmplInput && document.activeElement !== tmplInput) {
+      tmplInput.value = c.commit_message_template || 'docs(folio): sync workspace ({datetime})';
+    }
+
+    const curStatusEl = $('git-cfg-current-status');
+    const authBtn = $('btn-git-cfg-toggle-auth');
+    updateAutoLocalPathHint();
+    const authorized = isCurrentWorkspaceAuthorized();
+    if (curStatusEl) {
+      if (!g.isRepo) {
+        curStatusEl.textContent = 'Current workspace is not a Git repository.';
+      } else if (!g.remoteUrl) {
+        curStatusEl.textContent = `Branch ${g.branch} · No origin remote configured.`;
+      } else {
+        curStatusEl.textContent = authorized
+          ? `Authorized: ${formatRemoteDisplay(g.remoteUrl)} (${g.repoRoot})`
+          : `Blocked (not authorized): ${formatRemoteDisplay(g.remoteUrl)} (${g.repoRoot})`;
+      }
+    }
+    if (authBtn) {
+      authBtn.disabled = !g.isRepo || !g.remoteUrl || g.busy;
+      authBtn.textContent = authorized ? 'Revoke Sync' : 'Authorize';
+    }
+  }
+
+  function rescheduleGitAutoSync() {
+    clearInterval(autoPullTimer);
+    clearInterval(autoPushTimer);
+    autoPullTimer = null;
+    autoPushTimer = null;
+
+    if (!state.serverMode || !isCurrentWorkspaceAuthorized() || state.git.hasConflicts) {
+      return;
+    }
+
+    const pullMin = Number(state.gitConfig.auto_pull_interval_min || 0);
+    if (pullMin > 0) {
+      autoPullTimer = setInterval(() => {
+        if (!state.git.busy && isCurrentWorkspaceAuthorized()) {
+          runGitPull({ silent: true, isAuto: true });
+        }
+      }, pullMin * 60 * 1000);
+    }
+
+    const pushMin = Number(state.gitConfig.auto_push_interval_min || 0);
+    if (pushMin > 0) {
+      autoPushTimer = setInterval(() => {
+        if (
+          !state.git.busy &&
+          isCurrentWorkspaceAuthorized() &&
+          (state.git.changedCount > 0 || state.git.ahead > 0 || (state.dirty && state.currentPath))
+        ) {
+          runGitPush('', { silent: true, isAuto: true });
+        }
+      }, pushMin * 60 * 1000);
+    }
+  }
+
+  function triggerStartupAutoPullIfNeeded() {
+    if (!state.serverMode || !state.gitConfig.auto_pull_on_start || !isCurrentWorkspaceAuthorized()) return;
+    const key = normalizeTargetKey(state.git.repoRoot, state.git.remoteUrl);
+    if (lastAutoPullWorkspaceKey === key) return;
+    lastAutoPullWorkspaceKey = key;
+    runGitPull({ silent: true, isAuto: true });
+  }
+
+  function scheduleAutoPushOnSave() {
+    clearTimeout(autoPushSaveTimer);
+    autoPushSaveTimer = null;
+    if (!state.serverMode || !state.gitConfig.auto_push_on_save || !isCurrentWorkspaceAuthorized()) return;
+    const delayMs = Math.max(2, Number(state.gitConfig.auto_push_debounce_sec || 10)) * 1000;
+    autoPushSaveTimer = setTimeout(() => {
+      autoPushSaveTimer = null;
+      if (!state.git.busy && isCurrentWorkspaceAuthorized()) {
+        runGitPush('', { silent: true, isAuto: true });
+      }
+    }, delayMs);
+  }
+
   function formatRemoteDisplay(url) {
     if (!url) return 'Not configured';
     const sshMatch = url.match(/^git@github\.com:([^/]+)\/(.+?)(?:\.git)?$/i);
@@ -1781,20 +2050,25 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
     if (!enabled) return;
 
     const ready = g.isRepo && Boolean(g.remoteUrl);
+    const authorized = isCurrentWorkspaceAuthorized();
     if (pullBtn) {
       pullBtn.classList.toggle('is-syncing', g.busy);
-      pullBtn.classList.toggle('has-pending', ready && g.behind > 0);
+      pullBtn.classList.toggle('has-pending', authorized && g.behind > 0);
       pullBtn.title = !ready
-        ? 'Git Pull — Click to connect GitHub repository (/git)'
-        : g.behind > 0
-          ? `Git Pull (${g.behind} behind ${g.upstream || g.remoteName}) (/git pull)`
-          : `Git Pull from ${g.upstream || g.remoteName} (/git pull)`;
+        ? 'Git Pull — Click to configure GitHub repository (/git)'
+        : !authorized
+          ? 'Git Pull blocked (workspace not authorized) — Click to configure (/git)'
+          : g.behind > 0
+            ? `Git Pull (${g.behind} behind ${g.upstream || g.remoteName}) (/git pull)`
+            : `Git Pull from ${g.upstream || g.remoteName} (/git pull)`;
     }
     if (pushBtn) {
       pushBtn.classList.toggle('is-syncing', g.busy);
-      pushBtn.classList.toggle('has-pending', ready && (g.changedCount > 0 || g.ahead > 0));
+      pushBtn.classList.toggle('has-pending', authorized && (g.changedCount > 0 || g.ahead > 0));
       if (!ready) {
-        pushBtn.title = 'Git Push — Click to connect GitHub repository (/git)';
+        pushBtn.title = 'Git Push — Click to configure GitHub repository (/git)';
+      } else if (!authorized) {
+        pushBtn.title = `Sync guard active (${formatRemoteDisplay(g.remoteUrl)} not authorized) — Click to configure (/git)`;
       } else {
         const notes = [];
         if (g.changedCount > 0) notes.push(`${g.changedCount} changed`);
@@ -1809,27 +2083,54 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
       else if (g.isRepo) {
         const parts = [g.branch || 'HEAD'];
         if (!g.remoteUrl) parts.push('no remote');
+        else if (!authorized) parts.push('guard');
         if (g.changedCount > 0) parts.push(`${g.changedCount}M`);
         if (g.ahead > 0) parts.push(`↑${g.ahead}`);
         if (g.behind > 0) parts.push(`↓${g.behind}`);
         label = parts.join(' · ');
       }
       statusPill.textContent = label;
-      statusPill.classList.toggle('is-dirty', g.isRepo && (g.changedCount > 0 || g.ahead > 0 || g.behind > 0));
-      statusPill.classList.toggle('is-unlinked', !ready);
-      statusPill.title = ready
-        ? `${formatRemoteDisplay(g.remoteUrl)} — Click to open Git Sync panel (/git)`
-        : 'Click to initialize Git or connect GitHub remote (/git)';
+      statusPill.classList.toggle('is-dirty', authorized && (g.changedCount > 0 || g.ahead > 0 || g.behind > 0));
+      statusPill.classList.toggle('is-unlinked', !authorized);
+      statusPill.title = !ready
+        ? 'Click to configure GitHub repository (/git)'
+        : !authorized
+          ? `Sync guard active for ${formatRemoteDisplay(g.remoteUrl)} — Click to configure (/git)`
+          : `${formatRemoteDisplay(g.remoteUrl)} — Click to open Git Sync panel (/git)`;
     }
 
     const modal = $('git-modal');
     if (modal && !modal.hidden) {
       renderGitModalBody();
     }
+    syncGitConfigUi();
   }
 
   function renderGitModalBody() {
     const g = state.git;
+    const authorized = isCurrentWorkspaceAuthorized();
+    const hasConfiguredNotes = Boolean(state.gitConfig.sync_local_path);
+    const banner = $('git-auth-banner');
+    const bannerText = $('git-auth-banner-text');
+    const switchCfgBtn = $('btn-git-switch-configured');
+    const authHereBtn = $('btn-git-authorize-here');
+    if (banner && bannerText) {
+      if (authorized) {
+        banner.hidden = true;
+      } else {
+        banner.hidden = false;
+        if (!g.isRepo || !g.remoteUrl) {
+          bannerText.textContent =
+            'No GitHub sync repository is bound to this workspace yet. Configure a dedicated notes repo to enable Pull/Push & Auto-Sync.';
+        } else {
+          bannerText.textContent =
+            `Sync guard active: "${formatRemoteDisplay(g.remoteUrl)}" is not authorized for Folio Notes Sync, so accidental Pull/Push is blocked.`;
+        }
+        if (switchCfgBtn) switchCfgBtn.hidden = !hasConfiguredNotes;
+        if (authHereBtn) authHereBtn.hidden = !(g.isRepo && g.remoteUrl);
+      }
+    }
+
     const branchBadge = $('git-branch-badge');
     if (branchBadge) {
       branchBadge.hidden = !g.isRepo;
@@ -1879,6 +2180,11 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
     if (remoteInput && document.activeElement !== remoteInput) {
       remoteInput.value = g.remoteUrl || '';
     }
+    const initLocalBtn = $('btn-git-init-local');
+    if (initLocalBtn) {
+      initLocalBtn.hidden = g.isRepo;
+      initLocalBtn.disabled = g.busy || !g.available;
+    }
     const setRemoteBtn = $('btn-git-set-remote');
     if (setRemoteBtn) {
       setRemoteBtn.textContent = g.isRepo ? (g.remoteUrl ? 'Update' : 'Connect') : 'Init & Connect';
@@ -1886,8 +2192,10 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
     }
 
     const syncControls = $('git-sync-controls');
-    const canSync = g.isRepo && Boolean(g.remoteUrl);
+    const canSync = g.isRepo && Boolean(g.remoteUrl) && authorized;
     if (syncControls) syncControls.hidden = !canSync;
+    const autoStatusLabel = $('git-auto-status-label');
+    if (autoStatusLabel) autoStatusLabel.textContent = describeAutoSyncSummary();
     ['btn-git-modal-fetch', 'btn-git-modal-pull', 'btn-git-modal-push', 'btn-git-refresh'].forEach((id) => {
       const btn = $(id);
       if (btn) btn.disabled = g.busy;
@@ -1941,6 +2249,7 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
     try {
       const res = await global.MdApi.gitStatus();
       applyGitStatus(res);
+      rescheduleGitAutoSync();
     } catch (err) {
       if (!silent) showToast(`Git status failed: ${err.message}`, 'error');
     }
@@ -1986,17 +2295,20 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
     }
   }
 
-  async function runGitPull() {
+  async function runGitPull(opts = {}) {
+    const { silent = false, isAuto = false } = opts || {};
     if (!state.serverMode || state.git.busy) return;
-    if (!state.git.isRepo || !state.git.remoteUrl) {
-      openGitModal();
-      showToast('Connect a GitHub remote first', 'info');
+    if (!state.git.isRepo || !state.git.remoteUrl || !isCurrentWorkspaceAuthorized()) {
+      if (!silent) {
+        openGitModal();
+        showToast('Configure or authorize a GitHub sync repository first', 'info', 3400);
+      }
       return;
     }
     if (state.dirty && state.currentPath) {
       await saveCurrentFile(false);
       if (state.dirty) {
-        showToast('Resolve unsaved editor changes before pulling', 'error');
+        if (!silent) showToast('Resolve unsaved editor changes before pulling', 'error');
         return;
       }
     }
@@ -2015,10 +2327,15 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
           }
         } catch (_) {}
       }
-      showToast(res.summary || 'Pulled latest changes from remote', 'success');
+      const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      if (isAuto) state.git.lastAutoSyncText = `last pull ${nowTime}`;
+      const upToDate = (res.summary || '').toLowerCase().includes('up to date');
+      if (!silent || !upToDate) {
+        showToast(isAuto ? `Auto-pulled updates (${nowTime})` : (res.summary || 'Pulled latest changes from remote'), 'success');
+      }
     } catch (err) {
       state.git.lastOutput = err.message;
-      showToast(`Pull failed: ${err.message}`, 'error', 4800);
+      showToast(`${isAuto ? 'Auto-pull' : 'Pull'} failed: ${err.message}`, 'error', 4800);
       refreshGitStatus(true);
     } finally {
       state.git.busy = false;
@@ -2026,37 +2343,46 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
     }
   }
 
-  async function runGitPush(customMessage = '') {
+  async function runGitPush(customMessage = '', opts = {}) {
+    const { silent = false, isAuto = false } = opts || {};
     if (!state.serverMode || state.git.busy) return;
-    if (!state.git.isRepo || !state.git.remoteUrl) {
-      openGitModal();
-      showToast('Connect a GitHub remote first', 'info');
+    if (!state.git.isRepo || !state.git.remoteUrl || !isCurrentWorkspaceAuthorized()) {
+      if (!silent) {
+        openGitModal();
+        showToast('Configure or authorize a GitHub sync repository first', 'info', 3400);
+      }
       return;
     }
     if (state.dirty) {
       if (state.currentPath) {
         await saveCurrentFile(false);
         if (state.dirty) {
-          showToast('Resolve unsaved editor changes before pushing', 'error');
+          if (!silent) showToast('Resolve unsaved editor changes before pushing', 'error');
           return;
         }
       } else {
-        showToast('Save your untitled draft to a workspace file before pushing', 'info');
+        if (!silent) showToast('Save your untitled draft to a workspace file before pushing', 'info');
         return;
       }
     }
+    const finalMsg = formatCommitMessage(customMessage);
     state.git.busy = true;
     renderGitUi();
     try {
-      const res = await global.MdApi.gitPush(customMessage, true);
+      const res = await global.MdApi.gitPush(finalMsg, true);
       state.git.lastOutput = res.output || res.summary || '';
       const commitInput = $('git-commit-input');
       if (commitInput && res.committed) commitInput.value = '';
       applyGitStatus(res.status);
-      showToast(res.summary || 'Pushed to GitHub', 'success');
+      const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      if (isAuto) state.git.lastAutoSyncText = `last push ${nowTime}`;
+      const upToDate = (res.summary || '').toLowerCase().includes('up-to-date');
+      if (!silent || !upToDate) {
+        showToast(isAuto ? `Auto-pushed to GitHub (${nowTime})` : (res.summary || 'Pushed to GitHub'), 'success');
+      }
     } catch (err) {
       state.git.lastOutput = err.message;
-      showToast(`Push failed: ${err.message}`, 'error', 4800);
+      showToast(`${isAuto ? 'Auto-push' : 'Push'} failed: ${err.message}`, 'error', 4800);
       refreshGitStatus(true);
     } finally {
       state.git.busy = false;
@@ -2073,7 +2399,8 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
       const res = await global.MdApi.gitSetRemote(rawUrl, true);
       state.git.lastOutput = res.output || res.summary || '';
       applyGitStatus(res.status);
-      showToast(res.summary || 'Git remote updated', 'success');
+      await saveGitConfig({ authorize_current: true, github_repo_url: res.status?.remote_url || rawUrl }, true);
+      showToast(res.summary || 'Git remote connected and authorized', 'success');
     } catch (err) {
       state.git.lastOutput = err.message;
       showToast(`Remote config failed: ${err.message}`, 'error', 4500);
@@ -2081,6 +2408,85 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
       state.git.busy = false;
       renderGitUi();
     }
+  }
+
+  async function runGitInitLocal(remoteUrl = '', seedReadme = false) {
+    if (!state.serverMode || state.git.busy || !global.MdApi?.gitInit) return null;
+    state.git.busy = true;
+    renderGitUi();
+    try {
+      const res = await global.MdApi.gitInit('main', remoteUrl, seedReadme);
+      state.git.lastOutput = res.output || res.summary || '';
+      if (res.config) applyGitConfig(res.config);
+      if (res.status) applyGitStatus(res.status);
+      await refreshTree();
+      rescheduleGitAutoSync();
+      showToast(res.summary || 'Initialized local Git repository', 'success');
+      return res;
+    } catch (err) {
+      state.git.lastOutput = err.message;
+      showToast(`Git init failed: ${err.message}`, 'error', 4800);
+      throw err;
+    } finally {
+      state.git.busy = false;
+      renderGitUi();
+    }
+  }
+
+  async function setupGitWorkspace(targetDir = '', repoUrl = '', switchWorkspace = true) {
+    if (!state.serverMode || state.git.busy) return null;
+    state.git.busy = true;
+    renderGitUi();
+    try {
+      const res = await global.MdApi.gitSetupWorkspace(targetDir, repoUrl, switchWorkspace, true);
+      state.git.lastOutput = res.output || res.summary || '';
+      if (res.config) applyGitConfig(res.config);
+      if (switchWorkspace && res.root) {
+        state.workspaceRoot = res.root;
+        state.currentPath = null;
+        state.diskMtime = null;
+        await refreshTree();
+        const flat = flattenFiles(state.tree);
+        const firstMd = findFirstMarkdownPath(state.tree) || (flat[0] && flat[0].path);
+        if (firstMd) {
+          await openWorkspaceFile(firstMd, true);
+        }
+        if (res.status) applyGitStatus(res.status);
+      } else if (res.root && isSameWorkspacePath(res.root, state.workspaceRoot)) {
+        await refreshTree();
+        if (!state.currentPath) {
+          const flat = flattenFiles(state.tree);
+          const firstMd = findFirstMarkdownPath(state.tree) || (flat[0] && flat[0].path);
+          if (firstMd) {
+            await openWorkspaceFile(firstMd, true);
+          }
+        }
+        if (res.status) applyGitStatus(res.status);
+      } else {
+        await refreshGitStatus(true);
+      }
+      rescheduleGitAutoSync();
+      showToast(res.summary || 'Git repository initialized & connected', 'success');
+      return res;
+    } catch (err) {
+      state.git.lastOutput = err.message;
+      showToast(`Setup failed: ${err.message}`, 'error', 4800);
+      throw err;
+    } finally {
+      state.git.busy = false;
+      renderGitUi();
+    }
+  }
+
+  function readGitAutoSyncFormPatch() {
+    return {
+      auto_pull_on_start: Boolean($('git-cfg-auto-pull-start')?.checked),
+      auto_pull_interval_min: Number($('git-cfg-auto-pull-interval')?.value || 0),
+      auto_push_on_save: Boolean($('git-cfg-auto-push-save')?.checked),
+      auto_push_debounce_sec: Number($('git-cfg-auto-push-debounce')?.value || 10),
+      auto_push_interval_min: Number($('git-cfg-auto-push-interval')?.value || 0),
+      commit_message_template: ($('git-cfg-commit-template')?.value || '').trim() || 'docs(folio): sync workspace ({datetime})',
+    };
   }
 
   // --- Exports ---
@@ -2341,10 +2747,132 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
     $('status-git')?.addEventListener('click', () => openGitModal());
     $('btn-close-git')?.addEventListener('click', closeGitModal);
     $('btn-git-refresh')?.addEventListener('click', () => refreshGitStatus(false));
+    $('btn-git-init-local')?.addEventListener('click', () => {
+      runGitInitLocal($('git-remote-input')?.value || '', false).catch(() => {});
+    });
     $('btn-git-set-remote')?.addEventListener('click', runGitSetRemote);
     $('btn-git-modal-fetch')?.addEventListener('click', runGitFetch);
-    $('btn-git-modal-pull')?.addEventListener('click', runGitPull);
+    $('btn-git-modal-pull')?.addEventListener('click', () => runGitPull());
     $('btn-git-modal-push')?.addEventListener('click', () => runGitPush($('git-commit-input')?.value || ''));
+    $('btn-git-modal-settings')?.addEventListener('click', () => {
+      closeGitModal();
+      openSettings('git');
+    });
+    $('btn-git-open-settings')?.addEventListener('click', () => {
+      closeGitModal();
+      openSettings('git');
+    });
+    $('btn-git-switch-configured')?.addEventListener('click', async () => {
+      if (state.gitConfig.sync_local_path) {
+        closeGitModal();
+        await switchWorkspaceByPath(state.gitConfig.sync_local_path);
+      }
+    });
+    $('btn-git-authorize-here')?.addEventListener('click', async () => {
+      try {
+        await saveGitConfig({ authorize_current: true }, true);
+        showToast('Current workspace authorized for GitHub Sync', 'success');
+      } catch (err) {
+        showToast(`Authorize failed: ${err.message}`, 'error');
+      }
+    });
+    $('btn-git-pick-folder')?.addEventListener('click', async () => {
+      if (!state.desktopMode || !global.MdApi?.pickWorkspaceFolder) return;
+      const picked = await global.MdApi.pickWorkspaceFolder($('git-cfg-local-path')?.value || state.workspaceRoot);
+      if (picked && $('git-cfg-local-path')) {
+        $('git-cfg-local-path').value = picked;
+        gitLocalPathEdited = true;
+        updateAutoLocalPathHint();
+      }
+    });
+    $('git-cfg-repo-url')?.addEventListener('input', updateAutoLocalPathHint);
+    $('git-cfg-local-path')?.addEventListener('input', () => {
+      gitLocalPathEdited = true;
+      updateAutoLocalPathHint();
+    });
+    $('btn-git-cfg-setup')?.addEventListener('click', async () => {
+      if (state.git.busy) {
+        showToast('Git operation is already in progress…', 'info');
+        return;
+      }
+      const repoUrl = ($('git-cfg-repo-url')?.value || '').trim();
+      const targetDir = ($('git-cfg-local-path')?.value || '').trim();
+      if (!repoUrl) {
+        showToast('Enter a GitHub Repository URL first', 'info');
+        $('git-cfg-repo-url')?.focus();
+        return;
+      }
+      if (
+        targetDir
+        && isSameWorkspacePath(targetDir, state.workspaceRoot)
+        && state.git.isRepo
+        && state.git.remoteUrl
+        && state.git.remoteUrl !== repoUrl
+      ) {
+        const overwriteOk = window.confirm(
+          `Current workspace already points to "${state.git.remoteUrl}". Replace origin remote with "${repoUrl}"?`
+        );
+        if (!overwriteOk) return;
+      }
+      try {
+        await saveGitConfig(readGitAutoSyncFormPatch(), true);
+      } catch (err) {
+        showToast(`Save sync triggers failed: ${err.message}`, 'error', 4500);
+        return;
+      }
+      try {
+        const res = await setupGitWorkspace(targetDir, repoUrl, false);
+        if (res && res.root && !isSameWorkspacePath(res.root, state.workspaceRoot)) {
+          const shouldSwitch = window.confirm(
+            `Initialized & connected repository at:\n${res.root}\n\nSwitch current workspace to this directory now?`
+          );
+          if (shouldSwitch) {
+            closeSettings();
+            await switchWorkspaceByPath(res.root);
+            if (!state.currentPath) {
+              const flat = flattenFiles(state.tree);
+              const firstMd = findFirstMarkdownPath(state.tree) || (flat[0] && flat[0].path);
+              if (firstMd) {
+                await openWorkspaceFile(firstMd, true);
+              }
+            }
+          } else if ($('git-cfg-local-path')) {
+            $('git-cfg-local-path').value = res.root;
+            gitLocalPathEdited = true;
+            updateAutoLocalPathHint();
+          }
+        }
+      } catch (err) {
+        console.error('[Folio] Git setup failed:', err);
+      }
+    });
+    $('btn-git-cfg-toggle-auth')?.addEventListener('click', async () => {
+      try {
+        const revoking = isCurrentWorkspaceAuthorized();
+        await saveGitConfig(revoking ? { revoke_current: true } : { authorize_current: true }, true);
+        showToast(revoking ? 'Revoked sync authorization for current workspace' : 'Authorized current workspace for GitHub Sync', 'info');
+      } catch (err) {
+        showToast(`Update failed: ${err.message}`, 'error');
+      }
+    });
+    [
+      'git-cfg-auto-pull-start',
+      'git-cfg-auto-pull-interval',
+      'git-cfg-auto-push-save',
+      'git-cfg-auto-push-debounce',
+      'git-cfg-auto-push-interval',
+    ].forEach((id) => {
+      $(id)?.addEventListener('change', () => {
+        saveGitConfig(readGitAutoSyncFormPatch(), true).catch((err) => {
+          showToast(`Save sync trigger failed: ${err.message}`, 'error');
+        });
+      });
+    });
+    $('git-cfg-commit-template')?.addEventListener('change', () => {
+      saveGitConfig(readGitAutoSyncFormPatch(), true).catch((err) => {
+        showToast(`Save template failed: ${err.message}`, 'error');
+      });
+    });
     $('git-modal')?.addEventListener('click', (e) => {
       if (e.target === $('git-modal')) closeGitModal();
     });
@@ -2676,7 +3204,9 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
         updatePreviewNow();
       }
       startStatPolling();
-      refreshGitStatus(true);
+      await loadGitConfig();
+      await refreshGitStatus(true);
+      triggerStartupAutoPullIfNeeded();
     } else {
       renderGitUi();
       renderFileTree();
@@ -2700,5 +3230,13 @@ Click any checkbox in Reading or Live Preview to toggle \`[ ]\` / \`[x]\` direct
     openCommandPalette,
     openSettings,
     runSlashCommand,
+    openGitModal,
+    getGitConfig: () => ({ ...state.gitConfig }),
+    saveGitConfig,
+    initLocalRepo: runGitInitLocal,
+    setupGitWorkspace,
+    runGitPull,
+    runGitPush,
+    runGitFetch,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

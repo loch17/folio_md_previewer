@@ -63,10 +63,11 @@
         <button id="btn-git-push" class="tb-btn tb-icon-btn" type="button" title="Git Commit & Push to GitHub (/git push)" aria-label="Git Push" hidden>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="18.5" r="2.2"/><path d="M12 14.5V4"/><path d="M7.5 8.5 12 4l4.5 4.5"/><path d="M5 18.5h4.8M14.2 18.5H19"/></svg>
         </button>
-        <button id="btn-save" class="tb-btn" type="button" title="Save (Ctrl+S)">Save</button>
-        <button id="btn-settings" class="tb-btn" type="button" title="Preferences (Ctrl+,)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-          <span>Preferences</span>
+        <button id="btn-save" class="tb-btn tb-icon-btn" type="button" title="Save (Ctrl+S)" aria-label="Save">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+        </button>
+        <button id="btn-settings" class="tb-btn tb-icon-btn" type="button" title="Preferences (Ctrl+,)" aria-label="Preferences">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         </button>
         <input id="file-input" type="file" accept=".md,.markdown,.mdx,.txt" hidden>
         <input id="config-file-input" type="file" accept=".json,application/json" hidden>
@@ -215,6 +216,7 @@
           <button type="button" class="settings-nav-btn" data-settings-tab="editor">Editor</button>
           <button type="button" class="settings-nav-btn" data-settings-tab="typography">Typography</button>
           <button type="button" class="settings-nav-btn" data-settings-tab="themes">Appearance</button>
+          <button type="button" class="settings-nav-btn" data-settings-tab="git">Git &amp; Sync</button>
           <button type="button" class="settings-nav-btn" data-settings-tab="shortcuts">Commands</button>
         </div>
       </nav>
@@ -604,7 +606,118 @@
             </div>
           </section>
 
-          <!-- Tab 5: Slash Commands & Shortcuts -->
+          <!-- Tab 5: Git & GitHub Sync Configuration -->
+          <section id="settings-pane-git" class="settings-pane" hidden>
+            <div class="setting-section">
+              <div class="setting-section-title">Dedicated GitHub Notes Repository</div>
+              <div class="setting-row setting-row-col">
+                <div class="setting-info">
+                  <div class="setting-label">GitHub Repository URL</div>
+                  <div class="setting-desc">Target repository for syncing your notes (SSH <code>git@github.com:user/notes.git</code> or HTTPS)</div>
+                </div>
+                <div class="setting-input-group">
+                  <input id="git-cfg-repo-url" type="text" autocomplete="off" spellcheck="false" placeholder="git@github.com:username/notes.git">
+                </div>
+              </div>
+              <div class="setting-row setting-row-col">
+                <div class="setting-info">
+                  <div class="setting-label">Local Notes Folder</div>
+                  <div id="git-cfg-auto-path-hint" class="setting-desc">Defaults to the current workspace folder. Edit, Browse, or clear to auto-create under FolioNotes.</div>
+                </div>
+                <div class="setting-input-group">
+                  <input id="git-cfg-local-path" type="text" autocomplete="off" spellcheck="false" placeholder="Current workspace folder">
+                  <button id="btn-git-pick-folder" class="tb-btn" type="button" hidden>Browse…</button>
+                </div>
+              </div>
+              <div class="setting-actions-grid">
+                <button id="btn-git-cfg-setup" class="tb-btn git-primary-btn" type="button">Init &amp; Connect</button>
+              </div>
+            </div>
+
+            <div class="setting-section">
+              <div class="setting-section-title">Current Workspace Sync Guard</div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">Active Workspace Remote</div>
+                  <div id="git-cfg-current-status" class="setting-desc">Checking...</div>
+                </div>
+                <button id="btn-git-cfg-toggle-auth" class="tb-btn" type="button">Authorize</button>
+              </div>
+            </div>
+
+            <div class="setting-section">
+              <div class="setting-section-title">Automatic Pull &amp; Push Triggers</div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">Auto-Pull on Startup / Workspace Open</div>
+                  <div class="setting-desc">Pull remote changes automatically when opening an authorized GitHub workspace</div>
+                </div>
+                <label class="toggle-switch">
+                  <input id="git-cfg-auto-pull-start" type="checkbox">
+                  <span class="toggle-slider"></span>
+                </label>
+              </div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">Periodic Auto-Pull Interval</div>
+                  <div class="setting-desc">Check and pull updates on a fixed timer while Folio stays open</div>
+                </div>
+                <select id="git-cfg-auto-pull-interval" class="tb-select">
+                  <option value="0">Off</option>
+                  <option value="5">Every 5 min</option>
+                  <option value="15">Every 15 min</option>
+                  <option value="30">Every 30 min</option>
+                  <option value="60">Every 60 min</option>
+                </select>
+              </div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">Auto-Push After Save</div>
+                  <div class="setting-desc">Debounced commit &amp; push after saving a file in an authorized workspace</div>
+                </div>
+                <label class="toggle-switch">
+                  <input id="git-cfg-auto-push-save" type="checkbox">
+                  <span class="toggle-slider"></span>
+                </label>
+              </div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">Auto-Push Save Delay</div>
+                  <div class="setting-desc">Wait time after last save before committing &amp; pushing</div>
+                </div>
+                <select id="git-cfg-auto-push-debounce" class="tb-select">
+                  <option value="5">5 seconds</option>
+                  <option value="10">10 seconds</option>
+                  <option value="30">30 seconds</option>
+                  <option value="60">60 seconds</option>
+                </select>
+              </div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">Periodic Auto-Push Interval</div>
+                  <div class="setting-desc">Commit &amp; push pending edits on a fixed schedule</div>
+                </div>
+                <select id="git-cfg-auto-push-interval" class="tb-select">
+                  <option value="0">Off</option>
+                  <option value="5">Every 5 min</option>
+                  <option value="15">Every 15 min</option>
+                  <option value="30">Every 30 min</option>
+                  <option value="60">Every 60 min</option>
+                </select>
+              </div>
+              <div class="setting-row setting-row-col">
+                <div class="setting-info">
+                  <div class="setting-label">Auto-Commit Message Template</div>
+                  <div class="setting-desc">Supports placeholders: <code>{datetime}</code>, <code>{date}</code>, <code>{time}</code>, <code>{file}</code></div>
+                </div>
+                <div class="setting-input-group">
+                  <input id="git-cfg-commit-template" type="text" autocomplete="off" placeholder="docs(folio): sync workspace ({datetime})">
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Tab 6: Slash Commands & Shortcuts -->
           <section id="settings-pane-shortcuts" class="settings-pane" hidden>
             <div class="setting-section">
               <div class="setting-section-header">
@@ -676,6 +789,15 @@
       </div>
 
       <div class="git-modal-body">
+        <div id="git-auth-banner" class="git-auth-banner" hidden>
+          <div id="git-auth-banner-text" class="git-auth-banner-text"></div>
+          <div class="git-auth-actions">
+            <button id="btn-git-switch-configured" class="tb-btn" type="button" hidden>Switch to Notes Repo</button>
+            <button id="btn-git-open-settings" class="tb-btn" type="button">Configure GitHub Repo…</button>
+            <button id="btn-git-authorize-here" class="tb-btn" type="button" hidden>Authorize This Repo</button>
+          </div>
+        </div>
+
         <div id="git-summary-card" class="git-summary-card">
           <div class="git-summary-row">
             <span class="git-summary-label">Repository</span>
@@ -689,6 +811,10 @@
             <span class="git-summary-label">Sync Status</span>
             <span id="git-sync-state-label" class="git-summary-value">—</span>
           </div>
+          <div id="git-auto-status-row" class="git-summary-row">
+            <span class="git-summary-label">Auto-Sync</span>
+            <span id="git-auto-status-label" class="git-summary-value">Off</span>
+          </div>
           <div id="git-last-commit-row" class="git-summary-row" hidden>
             <span class="git-summary-label">Last Commit</span>
             <span id="git-last-commit-label" class="git-summary-value">—</span>
@@ -696,9 +822,10 @@
         </div>
 
         <div class="git-remote-setup">
-          <label class="git-field-label" for="git-remote-input">GitHub Remote URL (SSH or HTTPS)</label>
+          <label class="git-field-label" for="git-remote-input">Current Workspace Remote URL (SSH or HTTPS)</label>
           <div class="git-inline-row">
             <input id="git-remote-input" type="text" autocomplete="off" spellcheck="false" placeholder="git@github.com:username/repo.git">
+            <button id="btn-git-init-local" class="tb-btn" type="button" hidden>Init Local</button>
             <button id="btn-git-set-remote" class="tb-btn" type="button">Connect</button>
           </div>
         </div>
@@ -707,6 +834,7 @@
           <label class="git-field-label" for="git-commit-input">Commit Message (optional for one-click sync)</label>
           <input id="git-commit-input" type="text" autocomplete="off" placeholder="docs(folio): sync workspace notes">
           <div class="git-action-bar">
+            <button id="btn-git-modal-settings" class="tb-btn" type="button">Sync Rules…</button>
             <button id="btn-git-modal-fetch" class="tb-btn" type="button">Fetch</button>
             <button id="btn-git-modal-pull" class="tb-btn" type="button">Pull</button>
             <button id="btn-git-modal-push" class="tb-btn git-primary-btn" type="button">Commit &amp; Push</button>

@@ -322,6 +322,61 @@
         body: JSON.stringify({ url, init_if_needed: initIfNeeded }),
       });
     },
+
+    gitGetConfig() {
+      if (isDesktopMode()) {
+        return invokeTauri('api_git_get_config');
+      }
+      return requestJson('/api/git/config', { method: 'GET' });
+    },
+
+    gitSaveConfig(patch = {}) {
+      if (isDesktopMode()) {
+        return invokeTauri('api_git_save_config', { patch });
+      }
+      return requestJson('/api/git/config', {
+        method: 'POST',
+        body: JSON.stringify(patch),
+      });
+    },
+
+    gitInit(branch = 'main', remoteUrl = '', seedReadme = false) {
+      if (isDesktopMode()) {
+        return invokeTauri('api_git_init', {
+          branch,
+          remoteUrl,
+          seedReadme,
+        });
+      }
+      return requestJson('/api/git/init', {
+        method: 'POST',
+        body: JSON.stringify({
+          branch,
+          remote_url: remoteUrl,
+          seed_readme: seedReadme,
+        }),
+      });
+    },
+
+    gitSetupWorkspace(targetDir = '', repoUrl = '', switchWorkspace = true, seedReadme = true) {
+      if (isDesktopMode()) {
+        return invokeTauri('api_git_setup_workspace', {
+          targetDir: targetDir || '',
+          repoUrl,
+          switchWorkspace,
+          seedReadme,
+        });
+      }
+      return requestJson('/api/git/setup', {
+        method: 'POST',
+        body: JSON.stringify({
+          target_dir: targetDir || '',
+          repo_url: repoUrl,
+          switch_workspace: switchWorkspace,
+          seed_readme: seedReadme,
+        }),
+      });
+    },
   };
 
   global.MdApi = MdApi;
